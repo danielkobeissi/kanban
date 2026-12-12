@@ -369,6 +369,7 @@ export function RuntimeSettingsDialog({
 	const [selectedAgentId, setSelectedAgentId] = useState<RuntimeAgentId>("claude");
 	const [agentAutonomousModeEnabled, setAgentAutonomousModeEnabled] = useState(true);
 	const [readyForReviewNotificationsEnabled, setReadyForReviewNotificationsEnabled] = useState(true);
+	const [clinePassForOpenWeightModelsEnabled, setClinePassForOpenWeightModelsEnabled] = useState(false);
 	const [initialThemeId, setInitialThemeId] = useState<ThemeId>(readStoredThemeId);
 	const [draftThemeId, setDraftThemeId] = useState<ThemeId>(readStoredThemeId);
 	const [notificationPermission, setNotificationPermission] = useState<BrowserNotificationPermission>("unsupported");
@@ -442,6 +443,7 @@ export function RuntimeSettingsDialog({
 	const initialSelectedAgentId = configuredAgentId ?? fallbackAgentId;
 	const initialAgentAutonomousModeEnabled = config?.agentAutonomousModeEnabled ?? true;
 	const initialReadyForReviewNotificationsEnabled = config?.readyForReviewNotificationsEnabled ?? true;
+	const initialClinePassForOpenWeightModelsEnabled = config?.clinePassForOpenWeightModelsEnabled ?? false;
 	const initialShortcuts = config?.shortcuts ?? [];
 	const initialCommitPromptTemplate = config?.commitPromptTemplate ?? "";
 	const initialOpenPrPromptTemplate = config?.openPrPromptTemplate ?? "";
@@ -470,6 +472,9 @@ export function RuntimeSettingsDialog({
 		if (readyForReviewNotificationsEnabled !== initialReadyForReviewNotificationsEnabled) {
 			return true;
 		}
+		if (clinePassForOpenWeightModelsEnabled !== initialClinePassForOpenWeightModelsEnabled) {
+			return true;
+		}
 		if (clineSettings.hasUnsavedChanges) {
 			return true;
 		}
@@ -494,12 +499,14 @@ export function RuntimeSettingsDialog({
 		);
 	}, [
 		agentAutonomousModeEnabled,
+		clinePassForOpenWeightModelsEnabled,
 		clineMcpSettings.hasUnsavedChanges,
 		clineSettings.hasUnsavedChanges,
 		commitPromptTemplate,
 		config,
 		draftThemeId,
 		initialAgentAutonomousModeEnabled,
+		initialClinePassForOpenWeightModelsEnabled,
 		initialCommitPromptTemplate,
 		initialOpenPrPromptTemplate,
 		initialReadyForReviewNotificationsEnabled,
@@ -519,12 +526,14 @@ export function RuntimeSettingsDialog({
 		setSelectedAgentId(configuredAgentId ?? fallbackAgentId);
 		setAgentAutonomousModeEnabled(config?.agentAutonomousModeEnabled ?? true);
 		setReadyForReviewNotificationsEnabled(config?.readyForReviewNotificationsEnabled ?? true);
+		setClinePassForOpenWeightModelsEnabled(config?.clinePassForOpenWeightModelsEnabled ?? false);
 		setShortcuts(config?.shortcuts ?? []);
 		setCommitPromptTemplate(config?.commitPromptTemplate ?? "");
 		setOpenPrPromptTemplate(config?.openPrPromptTemplate ?? "");
 		setSaveError(null);
 	}, [
 		config?.agentAutonomousModeEnabled,
+		config?.clinePassForOpenWeightModelsEnabled,
 		config?.commitPromptTemplate,
 		config?.openPrPromptTemplate,
 		config?.readyForReviewNotificationsEnabled,
@@ -701,6 +710,7 @@ export function RuntimeSettingsDialog({
 			selectedAgentId,
 			agentAutonomousModeEnabled,
 			readyForReviewNotificationsEnabled,
+			clinePassForOpenWeightModelsEnabled,
 			shortcuts,
 			commitPromptTemplate,
 			openPrPromptTemplate,
@@ -842,6 +852,26 @@ export function RuntimeSettingsDialog({
 									onError={setSaveError}
 									onSaved={handleClineSetupSaved}
 								/>
+							</div>
+							<div className="rounded-lg border border-border bg-surface-0 px-4 py-3 mb-4">
+								<div className="flex items-center gap-2">
+									<RadixSwitch.Root
+										aria-label="Use ClinePass for open-weight models"
+										checked={clinePassForOpenWeightModelsEnabled}
+										disabled={controlsDisabled}
+										onCheckedChange={setClinePassForOpenWeightModelsEnabled}
+										className="relative h-5 w-9 rounded-full bg-surface-4 data-[state=checked]:bg-accent cursor-pointer disabled:opacity-40"
+									>
+										<RadixSwitch.Thumb className="block h-4 w-4 rounded-full bg-white shadow-sm transition-transform translate-x-0.5 data-[state=checked]:translate-x-[18px]" />
+									</RadixSwitch.Root>
+									<span className="text-[13px] text-text-primary">Use ClinePass for open-weight models</span>
+								</div>
+								<p className="text-text-secondary text-[13px] mt-2 mb-0">
+									When a task asks for an open-weight model that ClinePass also serves (DeepSeek, GLM, Kimi,
+									MiniMax, MiMo, Qwen), run it on your ClinePass subscription through your Cline sign-in
+									instead of per-token billing. Needs an active ClinePass subscription. ClinePass models can
+									also be picked directly from the Cline model list.
+								</p>
 							</div>
 						</>
 					) : null}

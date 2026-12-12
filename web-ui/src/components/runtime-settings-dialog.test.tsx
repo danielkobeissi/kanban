@@ -75,6 +75,7 @@ vi.mock("@radix-ui/react-select", () => ({
 }));
 
 const resetLayoutCustomizationsMock = vi.hoisted(() => vi.fn());
+const runtimeConfigSaveMock = vi.hoisted(() => vi.fn(async () => true));
 const clineSetupSectionOnSavedRef = vi.hoisted(() => ({
 	onSaved: null as null | (() => void),
 }));
@@ -142,7 +143,7 @@ vi.mock("@/runtime/use-runtime-config", () => ({
 		isLoading: false,
 		isSaving: false,
 		refresh: vi.fn(),
-		save: vi.fn(async () => true),
+		save: runtimeConfigSaveMock,
 	}),
 }));
 
@@ -217,6 +218,7 @@ describe("RuntimeSettingsDialog", () => {
 
 	beforeEach(() => {
 		resetLayoutCustomizationsMock.mockReset();
+		runtimeConfigSaveMock.mockClear();
 		clineSetupSectionOnSavedRef.onSaved = null;
 		window.localStorage.clear();
 		document.documentElement.removeAttribute("data-theme");
@@ -364,6 +366,36 @@ describe("RuntimeSettingsDialog", () => {
 		expect(handleOpenChange).toHaveBeenCalledWith(false);
 		expect(window.localStorage.getItem("kanban.theme")).toBe("graphite");
 		expect(document.documentElement.getAttribute("data-theme")).toBe("graphite");
+	});
+
+	it("saves the ClinePass open-weight routing preference", async () => {
+		await act(async () => {
+			root.render(
+				<RuntimeSettingsDialog
+					open={true}
+					workspaceId={"workspace-1"}
+					initialConfig={savedClineOauthConfig}
+					onOpenChange={() => {}}
+				/>,
+			);
+		});
+
+		const clinePassSwitch = findButtonByAriaLabel(document.body, "Use ClinePass for open-weight models");
+		expect(clinePassSwitch).toBeInstanceOf(HTMLButtonElement);
+		expect(clinePassSwitch?.getAttribute("aria-checked")).toBe("false");
+
+		await act(async () => {
+			clinePassSwitch?.click();
+		});
+		expect(clinePassSwitch?.getAttribute("aria-checked")).toBe("true");
+
+		await act(async () => {
+			findButtonByText(document.body, "Save")?.click();
+		});
+
+		expect(runtimeConfigSaveMock).toHaveBeenCalledWith(
+			expect.objectContaining({ clinePassForOpenWeightModelsEnabled: true }),
+		);
 	});
 
 	it("forwards cline setup saves to the dialog onSaved callback", async () => {

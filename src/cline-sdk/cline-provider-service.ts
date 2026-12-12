@@ -21,6 +21,12 @@ import type {
 	RuntimeClineReasoningEffort,
 } from "../core/api-contract";
 import { openInBrowser } from "../server/browser";
+import {
+	CLINE_PASS_MODEL_NAME_PREFIX,
+	CLINE_PASS_MODELS,
+	CLINE_PASS_PROVIDER_ID,
+	resolveClinePassRouting,
+} from "./cline-pass";
 import { createKanbanClineLogger } from "./cline-runtime-logger";
 import {
 	addSdkCustomProvider,
@@ -77,6 +83,18 @@ export interface ResolvedClineLaunchConfig {
 	apiKey: string | null;
 	baseUrl: string | null;
 	reasoningEffort?: RuntimeClineReasoningEffort | null;
+}
+
+export interface ClineProviderServiceOptions {
+	// Whether launches that request an open-weight model ClinePass also serves
+	// should run on ClinePass. Read at launch time so a settings change applies
+	// to the next task without restarting the runtime.
+	isClinePassRoutingEnabled?: () => Promise<boolean>;
+}
+
+interface ResolvedProviderLaunchCredentials {
+	settings: SdkProviderSettings;
+	apiKey: string | null;
 }
 
 export interface AddCustomClineProviderInput {
@@ -396,6 +414,13 @@ function createRuntimeOauthCallbacks(providerId: ManagedClineOauthProviderId) {
 	};
 }
 
+function toClinePassProviderModels(): RuntimeClineProviderModel[] {
+	return CLINE_PASS_MODELS.map((model) => ({
+		id: model.id,
+		name: `${CLINE_PASS_MODEL_NAME_PREFIX}${model.name}`,
+	}));
+}
+
 function authSettingsEqual(left: SdkProviderSettings["auth"], right: SdkProviderSettings["auth"]): boolean {
 	return (
 		(left?.accessToken ?? null) === (right?.accessToken ?? null) &&
@@ -459,7 +484,92 @@ async function refreshManagedOauthSettings(
 	};
 }
 
-export function createClineProviderService() {
+async function resolveProviderLaunchCredentials(
+	providerId: string,
+	settings: SdkProviderSettings,
+): Promise<ResolvedProviderLaunchCredentials> {
+	const oauthResolution = await refreshManagedOauthSettings(settings);
+	const resolvedSettings = oauthResolution?.settings ?? settings;
+	const apiKey = isManagedOauthProviderId(providerId)
+		? resolveManagedProviderLaunchApiKey({
+				providerId,
+				settings: resolvedSettings,
+				oauthApiKey: oauthResolution?.apiKey ?? null,
+			})
+		: resolveVisibleApiKey(resolvedSettings);
+	return { settings: resolvedSettings, apiKey };
+}
+
+async function readClinePassRoutingPreference(options: ClineProviderServiceOptions): Promise<boolean> {
+	if (!options.isClinePassRoutingEnabled) {
+		return false;
+	}
+	try {
+		return await options.isClinePassRoutingEnabled();
+	} catch (error) {
+		LOGGER.log("Could not read the ClinePass routing preference; leaving the launch unchanged.", {
+			severity: "warn",
+			errorMessage: toErrorMessage(error),
+		});
+		return false;
+	}
+}
+
+// Moves a launch onto ClinePass when the requested model is a ClinePass model,
+// or an open-weight model ClinePass serves and routing is on. ClinePass shares
+// the Cline provider's endpoint and sign-in, so the launch switches to the
+// Cline credentials. Automatic routing never blocks a launch: without a Cline
+// sign-in it keeps the original provider. An explicit ClinePass model does
+// need the sign-in, so that case surfaces the credentials error.
+async function applyClinePassRouting(
+	launchConfig: ResolvedClineLaunchConfig,
+	options: ClineProviderServiceOptions,
+): Promise<ResolvedClineLaunchConfig> {
+	const routing = resolveClinePassRouting({
+		modelId: launchConfig.modelId,
+		routeOpenWeightModels: await readClinePassRoutingPreference(options),
+	});
+	if (!routing) {
+		return launchConfig;
+	}
+	if (launchConfig.providerId === CLINE_PASS_PROVIDER_ID) {
+		return { ...launchConfig, modelId: routing.modelId };
+	}
+
+	let clineCredentials: ResolvedProviderLaunchCredentials;
+	try {
+		clineCredentials = await resolveProviderLaunchCredentials(
+			CLINE_PASS_PROVIDER_ID,
+			getSdkProviderSettings(CLINE_PASS_PROVIDER_ID) ?? { provider: CLINE_PASS_PROVIDER_ID },
+		);
+	} catch (error) {
+		if (routing.reason === "explicit") {
+			throw new Error(`ClinePass models use your Cline account. ${toErrorMessage(error)}`);
+		}
+		LOGGER.log("Skipped ClinePass routing because no Cline credentials are available.", {
+			severity: "warn",
+			providerId: launchConfig.providerId,
+			modelId: launchConfig.modelId,
+			errorMessage: toErrorMessage(error),
+		});
+		return launchConfig;
+	}
+
+	LOGGER.log("Routing open-weight model launch through ClinePass.", {
+		fromProviderId: launchConfig.providerId,
+		fromModelId: launchConfig.modelId,
+		modelId: routing.modelId,
+	});
+	return {
+		providerId: CLINE_PASS_PROVIDER_ID,
+		modelId: routing.modelId,
+		apiKey: clineCredentials.apiKey,
+		baseUrl: clineCredentials.settings.baseUrl?.trim() || null,
+		reasoningEffort: launchConfig.reasoningEffort,
+	};
+}
+
+export function createClineProviderService(options: ClineProviderServiceOptions = {}) {
 	const getProviderSettingsSummary = (): RuntimeClineProviderSettings =>
 		toProviderSettingsSummary(getSelectedProviderSettings());
 
@@ -799,29 +909,27 @@ export function createClineProviderService() {
 					"No native Cline provider is configured. Open Settings, choose a provider, and then start the task again.",
 				);
 			}
-			const oauthResolution = await refreshManagedOauthSettings(selectedSettings);
-			const resolvedSettings = oauthResolution?.settings ?? selectedSettings;
-			const apiKey = isManagedOauthProviderId(normalizedProviderId)
-				? resolveManagedProviderLaunchApiKey({
-						providerId: normalizedProviderId,
-						settings: resolvedSettings,
-						oauthApiKey: oauthResolution?.apiKey ?? null,
-					})
-				: resolveVisibleApiKey(resolvedSettings);
+			const { settings: resolvedSettings, apiKey } = await resolveProviderLaunchCredentials(
+				normalizedProviderId,
+				selectedSettings,
+			);
 			const modelId =
 				overrides?.modelIdOverride?.trim() ||
 				resolvedSettings.model?.trim() ||
 				(await resolveDefaultModelIdForProvider(normalizedProviderId));
-			return {
-				providerId: normalizedProviderId,
-				modelId,
-				apiKey,
-				baseUrl: resolvedSettings.baseUrl?.trim() || null,
-				reasoningEffort:
-					overrides && "reasoningEffortOverride" in overrides
-						? (overrides.reasoningEffortOverride ?? null)
-						: (toRuntimeReasoningEffort(resolvedSettings.reasoning?.effort) ?? undefined),
-			};
+			return await applyClinePassRouting(
+				{
+					providerId: normalizedProviderId,
+					modelId,
+					apiKey,
+					baseUrl: resolvedSettings.baseUrl?.trim() || null,
+					reasoningEffort:
+						overrides && "reasoningEffortOverride" in overrides
+							? (overrides.reasoningEffortOverride ?? null)
+							: (toRuntimeReasoningEffort(resolvedSettings.reasoning?.effort) ?? undefined),
+				},
+				options,
+			);
 		},
 
 		async getProviderCatalog(): Promise<RuntimeClineProviderCatalogResponse> {
@@ -879,6 +987,13 @@ export function createClineProviderService() {
 							.then((sdkModels) => sdkModels.sort((left, right) => left.name.localeCompare(right.name)))
 							.catch(() => [])
 					: [];
+			if (normalizedProviderId === CLINE_PASS_PROVIDER_ID) {
+				const existingModelIds = new Set(providerModels.map((model) => model.id));
+				providerModels = [
+					...providerModels,
+					...toClinePassProviderModels().filter((model) => !existingModelIds.has(model.id)),
+				].sort((left, right) => left.name.localeCompare(right.name));
+			}
 			if (normalizedProviderId === "litellm") {
 				const liteLlmModels = await fetchLiteLlmBaseUrlModels(getSdkProviderSettings(normalizedProviderId));
 				const existingModelIds = new Set(providerModels.map((model) => model.id));

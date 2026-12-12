@@ -68,6 +68,7 @@ function createRuntimeConfig(overrides: Partial<RuntimeConfigResponse> = {}): Ru
 		globalConfigPath: "/tmp/global-config.json",
 		projectConfigPath: "/tmp/project-config.json",
 		readyForReviewNotificationsEnabled: true,
+		clinePassForOpenWeightModelsEnabled: false,
 		detectedCommands: ["codex", "claude", "cline"],
 		agents: [
 			{
