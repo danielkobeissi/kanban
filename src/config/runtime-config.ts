@@ -16,6 +16,7 @@ import {
 } from "../core/api-contract";
 import { type LockRequest, lockedFileSystem } from "../fs/locked-file-system";
 import { detectInstalledCommands } from "../terminal/agent-registry";
+import { normalizeProjectRules, readProjectRules, writeProjectRules } from "./project-rules";
 import { areRuntimeProjectShortcutsEqual } from "./shortcut-utils";
 
 interface RuntimeGlobalConfigFileShape {
@@ -47,6 +48,8 @@ export interface RuntimeConfigState {
 	commitPromptTemplateDefault: string;
 	openPrPromptTemplateDefault: string;
 	workflowAgents: RuntimeWorkflowAgentsSettings;
+	/** The selected project's rules (see project-rules.ts); left out when no project is selected. */
+	projectRules?: string;
 }
 
 export interface RuntimeConfigUpdateInput {
@@ -59,6 +62,7 @@ export interface RuntimeConfigUpdateInput {
 	commitPromptTemplate?: string;
 	openPrPromptTemplate?: string;
 	workflowAgents?: RuntimeWorkflowAgentsSettings;
+	projectRules?: string;
 }
 
 const RUNTIME_HOME_PARENT_DIR = ".cline";
@@ -379,12 +383,8 @@ function toRuntimeConfigState({
 	projectConfigPath,
 	globalConfig,
 	projectConfig,
-}: {
-	globalConfigPath: string;
-	projectConfigPath: string | null;
-	globalConfig: RuntimeGlobalConfigFileShape | null;
-	projectConfig: RuntimeProjectConfigFileShape | null;
-}): RuntimeConfigState {
+	projectRules,
+}: RuntimeConfigFiles): RuntimeConfigState {
 	return {
 		globalConfigPath,
 		projectConfigPath,
@@ -411,6 +411,7 @@ function toRuntimeConfigState({
 		commitPromptTemplateDefault: DEFAULT_COMMIT_PROMPT_TEMPLATE,
 		openPrPromptTemplateDefault: DEFAULT_OPEN_PR_PROMPT_TEMPLATE,
 		workflowAgents: normalizeWorkflowAgentsSettings(globalConfig?.workflowAgents),
+		...(projectRules === null ? {} : { projectRules }),
 	};
 }
 
@@ -561,6 +562,8 @@ interface RuntimeConfigFiles {
 	projectConfigPath: string | null;
 	globalConfig: RuntimeGlobalConfigFileShape | null;
 	projectConfig: RuntimeProjectConfigFileShape | null;
+	/** null when no project is selected. */
+	projectRules: string | null;
 }
 
 async function readRuntimeConfigFiles(cwd: string | null): Promise<RuntimeConfigFiles> {
@@ -572,6 +575,7 @@ async function readRuntimeConfigFiles(cwd: string | null): Promise<RuntimeConfig
 		projectConfig: projectConfigPath
 			? await readRuntimeConfigFile<RuntimeProjectConfigFileShape>(projectConfigPath)
 			: null,
+		projectRules: projectConfigPath && cwd ? await readProjectRules(cwd) : null,
 	};
 }
 
@@ -603,6 +607,7 @@ function createRuntimeConfigStateFromValues(input: {
 	commitPromptTemplate: string;
 	openPrPromptTemplate: string;
 	workflowAgents: RuntimeWorkflowAgentsSettings;
+	projectRules?: string;
 }): RuntimeConfigState {
 	return {
 		globalConfigPath: input.globalConfigPath,
@@ -627,6 +632,9 @@ function createRuntimeConfigStateFromValues(input: {
 		commitPromptTemplateDefault: DEFAULT_COMMIT_PROMPT_TEMPLATE,
 		openPrPromptTemplateDefault: DEFAULT_OPEN_PR_PROMPT_TEMPLATE,
 		workflowAgents: normalizeWorkflowAgentsSettings(input.workflowAgents),
+		...(input.projectConfigPath !== null && input.projectRules !== undefined
+			? { projectRules: normalizeProjectRules(input.projectRules) }
+			: {}),
 	};
 }
 
@@ -691,6 +699,7 @@ export async function saveRuntimeConfig(
 		commitPromptTemplate: string;
 		openPrPromptTemplate: string;
 		workflowAgents?: RuntimeWorkflowAgentsSettings;
+		projectRules?: string;
 	},
 ): Promise<RuntimeConfigState> {
 	const { globalConfigPath, projectConfigPath } = resolveRuntimeConfigPaths(cwd);
@@ -706,6 +715,9 @@ export async function saveRuntimeConfig(
 			workflowAgents: config.workflowAgents,
 		});
 		await writeRuntimeProjectConfigFile(projectConfigPath, { shortcuts: config.shortcuts });
+		if (projectConfigPath && config.projectRules !== undefined) {
+			await writeProjectRules(cwd, config.projectRules);
+		}
 		return createRuntimeConfigStateFromValues({
 			globalConfigPath,
 			projectConfigPath,
@@ -718,6 +730,7 @@ export async function saveRuntimeConfig(
 			commitPromptTemplate: config.commitPromptTemplate,
 			openPrPromptTemplate: config.openPrPromptTemplate,
 			workflowAgents: config.workflowAgents ?? DEFAULT_WORKFLOW_AGENTS_SETTINGS,
+			projectRules: config.projectRules,
 		});
 	});
 }
@@ -742,7 +755,12 @@ export async function updateRuntimeConfig(cwd: string, updates: RuntimeConfigUpd
 			commitPromptTemplate: updates.commitPromptTemplate ?? current.commitPromptTemplate,
 			openPrPromptTemplate: updates.openPrPromptTemplate ?? current.openPrPromptTemplate,
 			workflowAgents: updates.workflowAgents ?? current.workflowAgents,
+			projectRules:
+				projectConfigPath && updates.projectRules !== undefined
+					? normalizeProjectRules(updates.projectRules)
+					: current.projectRules,
 		};
+		const projectRulesChanged = nextConfig.projectRules !== current.projectRules;
 
 		const hasChanges =
 			nextConfig.selectedAgentId !== current.selectedAgentId ||
@@ -753,7 +771,8 @@ export async function updateRuntimeConfig(cwd: string, updates: RuntimeConfigUpd
 			nextConfig.commitPromptTemplate !== current.commitPromptTemplate ||
 			nextConfig.openPrPromptTemplate !== current.openPrPromptTemplate ||
 			!areWorkflowAgentsSettingsEqual(nextConfig.workflowAgents, current.workflowAgents) ||
-			!areRuntimeProjectShortcutsEqual(nextConfig.shortcuts, current.shortcuts);
+			!areRuntimeProjectShortcutsEqual(nextConfig.shortcuts, current.shortcuts) ||
+			projectRulesChanged;
 
 		if (!hasChanges) {
 			return current;
@@ -772,6 +791,9 @@ export async function updateRuntimeConfig(cwd: string, updates: RuntimeConfigUpd
 		await writeRuntimeProjectConfigFile(projectConfigPath, {
 			shortcuts: nextConfig.shortcuts,
 		});
+		if (projectConfigPath && projectRulesChanged) {
+			await writeProjectRules(cwd, nextConfig.projectRules ?? "");
+		}
 		return createRuntimeConfigStateFromValues({
 			globalConfigPath,
 			projectConfigPath,
@@ -784,6 +806,7 @@ export async function updateRuntimeConfig(cwd: string, updates: RuntimeConfigUpd
 			commitPromptTemplate: nextConfig.commitPromptTemplate,
 			openPrPromptTemplate: nextConfig.openPrPromptTemplate,
 			workflowAgents: nextConfig.workflowAgents,
+			projectRules: nextConfig.projectRules,
 		});
 	});
 }
@@ -855,6 +878,7 @@ export async function updateGlobalRuntimeConfig(
 				commitPromptTemplate: nextConfig.commitPromptTemplate,
 				openPrPromptTemplate: nextConfig.openPrPromptTemplate,
 				workflowAgents: nextConfig.workflowAgents,
+				projectRules: current.projectRules,
 			});
 		},
 	);

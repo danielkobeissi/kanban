@@ -388,6 +388,7 @@ export function RuntimeSettingsDialog({
 	const [commitPromptTemplate, setCommitPromptTemplate] = useState("");
 	const [openPrPromptTemplate, setOpenPrPromptTemplate] = useState("");
 	const [workflowAgents, setWorkflowAgents] = useState<RuntimeWorkflowAgentsSettings | null>(null);
+	const [projectRules, setProjectRules] = useState("");
 	const [selectedPromptVariant, setSelectedPromptVariant] = useState<TaskGitAction>("commit");
 	const [copiedVariableToken, setCopiedVariableToken] = useState<string | null>(null);
 	const [saveError, setSaveError] = useState<string | null>(null);
@@ -460,6 +461,9 @@ export function RuntimeSettingsDialog({
 	const initialCommitPromptTemplate = config?.commitPromptTemplate ?? "";
 	const initialOpenPrPromptTemplate = config?.openPrPromptTemplate ?? "";
 	const initialWorkflowAgents = config?.workflowAgents ?? null;
+	// Rules exist only for a selected project; the runtime leaves the field out otherwise.
+	const projectRulesAvailable = config?.projectRules !== undefined;
+	const initialProjectRules = config?.projectRules ?? "";
 	const installedAgentIds = useMemo(
 		() => new Set((config?.agents ?? []).filter((agent) => agent.installed).map((agent) => agent.id)),
 		[config?.agents],
@@ -507,6 +511,9 @@ export function RuntimeSettingsDialog({
 		if (JSON.stringify(workflowAgents) !== JSON.stringify(initialWorkflowAgents)) {
 			return true;
 		}
+		if (projectRules.trim() !== initialProjectRules.trim()) {
+			return true;
+		}
 		if (
 			normalizeTemplateForComparison(commitPromptTemplate) !==
 			normalizeTemplateForComparison(initialCommitPromptTemplate)
@@ -534,7 +541,9 @@ export function RuntimeSettingsDialog({
 		initialShortcuts,
 		initialThemeId,
 		initialWorkflowAgents,
+		initialProjectRules,
 		openPrPromptTemplate,
+		projectRules,
 		readyForReviewNotificationsEnabled,
 		selectedAgentId,
 		shortcuts,
@@ -553,9 +562,11 @@ export function RuntimeSettingsDialog({
 		setCommitPromptTemplate(config?.commitPromptTemplate ?? "");
 		setOpenPrPromptTemplate(config?.openPrPromptTemplate ?? "");
 		setWorkflowAgents(config?.workflowAgents ?? null);
+		setProjectRules(config?.projectRules ?? "");
 		setSaveError(null);
 	}, [
 		config?.workflowAgents,
+		config?.projectRules,
 		config?.agentAutonomousModeEnabled,
 		config?.clinePassForOpenWeightModelsEnabled,
 		config?.commitPromptTemplate,
@@ -739,6 +750,7 @@ export function RuntimeSettingsDialog({
 			commitPromptTemplate,
 			openPrPromptTemplate,
 			...(workflowAgents ? { workflowAgents } : {}),
+			...(projectRulesAvailable ? { projectRules } : {}),
 		});
 		if (!saved) {
 			setSaveError("Could not save runtime settings. Check runtime logs and try again.");
@@ -1138,6 +1150,30 @@ export function RuntimeSettingsDialog({
 							: "<project>/.cline/kanban/config.json"}
 						{config?.projectConfigPath ? <ExternalLink size={12} className="inline ml-1.5 align-middle" /> : null}
 					</p>
+					<div className="rounded-lg border border-border bg-surface-0 px-4 py-3 mb-4">
+						<h6 className="text-[12px] font-semibold uppercase tracking-wider text-text-secondary m-0 mb-2">
+							Project rules
+						</h6>
+						<p className="text-text-secondary text-[13px] mt-0 mb-2">
+							Rules every agent on this project follows: the planner, the task agent, the reviewer (which
+							requests changes when a rule is broken) and the Kanban Agent. Saved as Markdown in{" "}
+							<code>.cline/kanban/rules.md</code>, which you can also edit by hand or commit.
+						</p>
+						<textarea
+							value={projectRules}
+							onChange={(event) => setProjectRules(event.target.value)}
+							disabled={controlsDisabled || !projectRulesAvailable}
+							placeholder={
+								projectRulesAvailable
+									? "e.g. Never change the public API without a migration note.\nEvery new endpoint needs a test."
+									: "Open a project to set its rules."
+							}
+							rows={6}
+							spellCheck={false}
+							aria-label="Project rules"
+							className="w-full rounded-md border border-border bg-surface-2 px-3 py-2 text-[13px] text-text-primary font-mono placeholder:text-text-tertiary focus:border-border-focus focus:outline-none disabled:opacity-40 resize-y"
+						/>
+					</div>
 					<div className="rounded-lg border border-border bg-surface-0 px-4 py-3 mb-4">
 						<div className="flex items-center justify-between mb-2">
 							<h6

@@ -1036,6 +1036,8 @@ export const runtimeConfigResponseSchema = z.object({
 	commitPromptTemplateDefault: z.string(),
 	openPrPromptTemplateDefault: z.string(),
 	workflowAgents: runtimeWorkflowAgentsSettingsSchema,
+	/** The selected project's rules, which every agent on the project follows. Absent without a project. */
+	projectRules: z.string().optional(),
 });
 export type RuntimeConfigResponse = z.infer<typeof runtimeConfigResponseSchema>;
 
@@ -1049,6 +1051,7 @@ export const runtimeConfigSaveRequestSchema = z.object({
 	commitPromptTemplate: z.string().optional(),
 	openPrPromptTemplate: z.string().optional(),
 	workflowAgents: runtimeWorkflowAgentsSettingsSchema.optional(),
+	projectRules: z.string().optional(),
 });
 export type RuntimeConfigSaveRequest = z.infer<typeof runtimeConfigSaveRequestSchema>;
 

@@ -1,11 +1,22 @@
 // Prompts and output parsing for the planner and reviewer stages.
 // Kept free of I/O so the contract between stages is easy to read and to test.
+import { buildProjectRulesPromptSection } from "../config/project-rules";
 import type { RuntimeTaskReviewVerdict } from "../core/api-contract";
 
 export const REVIEW_VERDICT_APPROVE_TOKEN = "VERDICT: APPROVE";
 export const REVIEW_VERDICT_CHANGES_TOKEN = "VERDICT: CHANGES_REQUESTED";
 
-export function buildPlannerPrompt(taskPrompt: string): string {
+function withRulesSection(section: string): string {
+	return section ? `\n${section}\n` : "";
+}
+
+export function buildPlannerPrompt(taskPrompt: string, projectRules = ""): string {
+	const rulesSection = withRulesSection(
+		buildProjectRulesPromptSection(
+			projectRules,
+			"Your plan must follow them, and must call out in Risks any step where a rule applies.",
+		),
+	);
 	return `You are the PLANNER for a coding task. Another agent (the executor) will implement the task in this repository after you. You must not edit any files.
 
 Read the codebase as much as you need, then write an implementation plan the executor can follow without re-doing your research.
@@ -18,10 +29,25 @@ The plan must include:
 5. Risks: edge cases, conventions to follow, and anything the executor must not break.
 
 Reply with the plan only, in Markdown. No preamble.
-
+${rulesSection}
 <task>
 ${taskPrompt.trim()}
 </task>`;
+}
+
+/** Adds the project's rules to the prompt the task agent starts with. */
+export function buildExecutorPromptWithRules(executorPrompt: string, projectRules: string): string {
+	const rulesSection = buildProjectRulesPromptSection(
+		projectRules,
+		"Follow them in everything you do for this task; they take precedence over the plan. A reviewer checks your change against them.",
+	);
+	if (!rulesSection || !executorPrompt.trim()) {
+		return executorPrompt;
+	}
+	return `${executorPrompt.trimEnd()}
+
+---
+${rulesSection}`;
 }
 
 export function buildExecutorPromptWithPlan(taskPrompt: string, plan: string): string {
@@ -40,6 +66,7 @@ export interface BuildReviewerPromptInput {
 	baseRef: string;
 	diff: string;
 	plan: string | null;
+	projectRules?: string;
 }
 
 export function buildReviewerPrompt(input: BuildReviewerPromptInput): string {
@@ -50,20 +77,27 @@ ${input.plan.trim()}
 </implementation_plan>
 `
 		: "";
+	const rulesSection = withRulesSection(
+		buildProjectRulesPromptSection(
+			input.projectRules ?? "",
+			"Any part of the change that breaks one of them is a required change: name the rule it breaks.",
+		),
+	);
+	const hasRules = rulesSection.length > 0;
 	return `You are the REVIEWER for a coding task. An executor agent implemented the task below in this worktree. You must not edit any files.
 
 Review the change against the task${input.plan ? " and the implementation plan" : ""}. You may read files in the worktree to check context. Focus on:
 - correctness bugs and missed requirements
 - broken or missing tests for the changed behavior
 - security problems
-- clear violations of the repository's conventions
+- clear violations of the repository's conventions${hasRules ? "\n- violations of the project rules below, each one quoting the rule" : ""}
 
 Do not request changes for style preferences or optional polish.
 
 <task>
 ${input.taskPrompt.trim()}
 </task>
-${planSection}
+${planSection}${rulesSection}
 <diff base="${input.baseRef}">
 ${input.diff}
 </diff>

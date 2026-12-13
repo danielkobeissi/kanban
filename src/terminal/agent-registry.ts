@@ -126,5 +126,6 @@ export function buildRuntimeConfigResponse(
 		commitPromptTemplateDefault: runtimeConfig.commitPromptTemplateDefault,
 		openPrPromptTemplateDefault: runtimeConfig.openPrPromptTemplateDefault,
 		workflowAgents: runtimeConfig.workflowAgents,
+		...(runtimeConfig.projectRules === undefined ? {} : { projectRules: runtimeConfig.projectRules }),
 	};
 }

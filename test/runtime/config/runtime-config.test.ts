@@ -418,6 +418,34 @@ describe.sequential("runtime-config auto agent selection", () => {
 		}
 	});
 
+	it("saves, loads and clears a project's rules in its rules file", async () => {
+		const { path: tempHome, cleanup: cleanupHome } = createTempDir("kanban-home-runtime-config-rules-");
+		const { path: tempProject, cleanup: cleanupProject } = createTempDir("kanban-project-runtime-config-rules-");
+		const rulesPath = join(tempProject, ".cline", "kanban", "rules.md");
+
+		try {
+			await withTemporaryEnv({ home: tempHome }, async () => {
+				expect((await loadRuntimeConfig(tempProject)).projectRules).toBe("");
+				expect((await loadGlobalRuntimeConfig()).projectRules).toBeUndefined();
+
+				const updated = await updateRuntimeConfig(tempProject, { projectRules: "  - Use pnpm.\r\n- No any.  " });
+				expect(updated.projectRules).toBe("- Use pnpm.\n- No any.");
+				expect(readFileSync(rulesPath, "utf8")).toBe("- Use pnpm.\n- No any.\n");
+				expect((await loadRuntimeConfig(tempProject)).projectRules).toBe("- Use pnpm.\n- No any.");
+
+				// A partial update that leaves the rules out keeps them.
+				await updateRuntimeConfig(tempProject, { selectedAgentId: "codex" });
+				expect((await loadRuntimeConfig(tempProject)).projectRules).toBe("- Use pnpm.\n- No any.");
+
+				await updateRuntimeConfig(tempProject, { projectRules: "   " });
+				expect(existsSync(rulesPath)).toBe(false);
+			});
+		} finally {
+			cleanupProject();
+			cleanupHome();
+		}
+	});
+
 	it("persists autonomous mode when disabled", async () => {
 		const { path: tempHome, cleanup: cleanupHome } = createTempDir("kanban-home-runtime-config-autonomous-disabled-");
 		const { path: tempProject, cleanup: cleanupProject } = createTempDir(

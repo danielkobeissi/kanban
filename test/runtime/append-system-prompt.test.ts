@@ -1,3 +1,6 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import {
@@ -5,6 +8,7 @@ import {
 	resolveAppendSystemPromptCommandPrefix,
 	resolveHomeAgentAppendSystemPrompt,
 } from "../../src/prompts/append-system-prompt";
+import { createTempDir } from "../utilities/temp-dir";
 
 // Shell quoting differs by platform: single quotes on POSIX, double quotes on Windows.
 function quoteForPlatform(...parts: string[]): string {
@@ -98,7 +102,7 @@ describe("resolveHomeAgentAppendSystemPrompt", () => {
 	});
 
 	it("returns the appended prompt for current home sidebar sessions", () => {
-		const prompt = resolveHomeAgentAppendSystemPrompt("__home_agent__:workspace-1:codex", {
+		const prompt = resolveHomeAgentAppendSystemPrompt("__home_agent__:workspace-1:codex", undefined, {
 			currentVersion: "0.1.10",
 			cwd: "/Users/example/repo",
 			execPath: "/usr/local/bin/node",
@@ -116,7 +120,7 @@ describe("resolveHomeAgentAppendSystemPrompt", () => {
 	});
 
 	it("returns active-agent guidance for droid home sidebar sessions", () => {
-		const prompt = resolveHomeAgentAppendSystemPrompt("__home_agent__:workspace-1:droid", {
+		const prompt = resolveHomeAgentAppendSystemPrompt("__home_agent__:workspace-1:droid", undefined, {
 			currentVersion: "0.1.10",
 			cwd: "/Users/example/repo",
 			execPath: "/usr/local/bin/node",
@@ -128,8 +132,27 @@ describe("resolveHomeAgentAppendSystemPrompt", () => {
 		expect(prompt).toContain("droid mcp add linear https://mcp.linear.app/mcp --type http");
 	});
 
+	it("adds the project's rules for the Kanban Agent", () => {
+		const { path: projectPath, cleanup } = createTempDir("kanban-home-agent-rules-");
+		try {
+			mkdirSync(join(projectPath, ".cline", "kanban"), { recursive: true });
+			writeFileSync(join(projectPath, ".cline", "kanban", "rules.md"), "- Tasks must name their tests.\n");
+			const prompt = resolveHomeAgentAppendSystemPrompt("__home_agent__:workspace-1:codex", projectPath);
+			expect(prompt).toContain("<project_rules>");
+			expect(prompt).toContain("- Tasks must name their tests.");
+
+			const withoutRules = resolveHomeAgentAppendSystemPrompt(
+				"__home_agent__:workspace-1:codex",
+				join(projectPath, "x"),
+			);
+			expect(withoutRules).not.toContain("<project_rules>");
+		} finally {
+			cleanup();
+		}
+	});
+
 	it("returns active-agent guidance for kiro home sidebar sessions", () => {
-		const prompt = resolveHomeAgentAppendSystemPrompt("__home_agent__:workspace-1:kiro", {
+		const prompt = resolveHomeAgentAppendSystemPrompt("__home_agent__:workspace-1:kiro", undefined, {
 			currentVersion: "0.1.10",
 			cwd: "/Users/example/repo",
 			execPath: "/usr/local/bin/node",

@@ -2,6 +2,7 @@ import { realpathSync } from "node:fs";
 
 import packageJson from "../../package.json" with { type: "json" };
 
+import { buildProjectRulesPromptSection, readProjectRulesSync } from "../config/project-rules";
 import type { RuntimeAgentId } from "../core/api-contract";
 import { isHomeAgentSessionId } from "../core/home-agent-session";
 import { resolveKanbanCommandParts } from "../core/kanban-command";
@@ -322,14 +323,26 @@ Notes:
 `;
 }
 
+/**
+ * The Kanban Agent's system prompt. `projectPath` is the project it works on: its rules are added,
+ * so the agent follows them and writes tasks that respect them.
+ */
 export function resolveHomeAgentAppendSystemPrompt(
 	taskId: string,
+	projectPath?: string,
 	options: ResolveAppendSystemPromptCommandPrefixOptions = {},
 ): string | null {
 	if (!isHomeAgentSessionId(taskId)) {
 		return null;
 	}
-	return renderAppendSystemPrompt(resolveAppendSystemPromptCommandPrefix(options), {
+	const prompt = renderAppendSystemPrompt(resolveAppendSystemPromptCommandPrefix(options), {
 		agentId: resolveHomeAgentId(taskId),
 	});
+	const rulesSection = projectPath
+		? buildProjectRulesPromptSection(
+				readProjectRulesSync(projectPath),
+				"Follow them, and write task prompts that respect them. Kanban also gives them to every task's planner, agent and reviewer.",
+			)
+		: "";
+	return rulesSection ? `${prompt}\n${rulesSection}\n` : prompt;
 }

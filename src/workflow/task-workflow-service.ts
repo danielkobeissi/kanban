@@ -29,6 +29,8 @@ export interface PlanTaskInput {
 	settings: RuntimeWorkflowStageSettings;
 	/** Use the plan already written for this task instead of planning again (task restarts). */
 	reuseExistingPlan?: boolean;
+	/** The project's rules, which the plan must follow. */
+	projectRules?: string;
 }
 
 /**
@@ -50,7 +52,7 @@ export async function planTask(input: PlanTaskInput): Promise<string> {
 		agentId: input.settings.agentId,
 		model: input.settings.model,
 		cwd: input.cwd,
-		prompt: buildPlannerPrompt(input.taskPrompt),
+		prompt: buildPlannerPrompt(input.taskPrompt, input.projectRules),
 	});
 	await writeTaskPlan(input.workspaceId, input.taskId, plan);
 	return buildExecutorPromptWithPlan(input.taskPrompt, plan);
@@ -63,6 +65,8 @@ export interface ReviewTaskInput {
 	baseRef: string;
 	taskPrompt: string;
 	settings: RuntimeWorkflowReviewerSettings;
+	/** The project's rules; the reviewer flags any the change breaks. */
+	projectRules?: string;
 }
 
 export async function reviewTask(input: ReviewTaskInput): Promise<RuntimeTaskReviewResponse> {
@@ -74,7 +78,13 @@ export async function reviewTask(input: ReviewTaskInput): Promise<RuntimeTaskRev
 		agentId: input.settings.agentId,
 		model: input.settings.model,
 		cwd: input.cwd,
-		prompt: buildReviewerPrompt({ taskPrompt: input.taskPrompt, baseRef: input.baseRef, diff, plan }),
+		prompt: buildReviewerPrompt({
+			taskPrompt: input.taskPrompt,
+			baseRef: input.baseRef,
+			diff,
+			plan,
+			projectRules: input.projectRules,
+		}),
 	});
 	const parsed = parseReviewerOutput(output);
 	return { ok: true, verdict: parsed.verdict, feedback: parsed.feedback };

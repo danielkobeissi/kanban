@@ -12,6 +12,7 @@ import { createClineMcpSettingsService } from "../cline-sdk/cline-mcp-settings-s
 import { createClineProviderService } from "../cline-sdk/cline-provider-service";
 import { isClineClearSlashCommand } from "../cline-sdk/cline-slash-commands";
 import type { ClineTaskSessionService } from "../cline-sdk/cline-task-session-service";
+import { readProjectRules } from "../config/project-rules";
 import type { RuntimeConfigState } from "../config/runtime-config";
 import {
 	readClinePassForOpenWeightModelsEnabled,
@@ -54,6 +55,7 @@ import { buildRuntimeConfigResponse, resolveAgentCommand } from "../terminal/age
 import type { TerminalSessionManager } from "../terminal/session-manager";
 import type { TaskStateHookService } from "../workflow/task-state-hooks";
 import { planTask, reviewTask } from "../workflow/task-workflow-service";
+import { buildExecutorPromptWithRules } from "../workflow/workflow-prompts";
 import { resolveTaskCwd } from "../workspace/task-worktree";
 import { captureTaskTurnCheckpoint } from "../workspace/turn-checkpoints";
 import type { RuntimeTrpcContext, RuntimeTrpcWorkspaceScope } from "./app-router";
@@ -217,6 +219,10 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 				// Planner stage: a separate read-only agent researches the task and writes a plan
 				// that is handed to the executor as part of its kickoff prompt.
 				const plannerSettings = scopedRuntimeConfig.workflowAgents.planner;
+				// The Kanban Agent gets the project's rules in its system prompt instead.
+				const projectRules = isHomeAgentSessionId(body.taskId)
+					? ""
+					: await readProjectRules(workspaceScope.workspacePath);
 				let executorPrompt = kickoffPrompt;
 				if (plannerSettings.enabled && !body.resumeFromTrash && !isHomeAgentSessionId(body.taskId)) {
 					try {
@@ -227,6 +233,7 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 							taskPrompt: kickoffPrompt,
 							settings: plannerSettings,
 							reuseExistingPlan: isRestart,
+							projectRules,
 						});
 					} catch (error) {
 						const message = error instanceof Error ? error.message : String(error);
@@ -237,6 +244,7 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 						};
 					}
 				}
+				executorPrompt = buildExecutorPromptWithRules(executorPrompt, projectRules);
 
 				// Per-task config source-of-truth precedence:
 				//
@@ -405,6 +413,7 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 					baseRef: body.baseRef,
 					taskPrompt: body.taskPrompt,
 					settings: reviewerSettings,
+					projectRules: await readProjectRules(workspaceScope.workspacePath),
 				});
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);

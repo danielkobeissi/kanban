@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
 	buildExecutorPromptWithPlan,
+	buildExecutorPromptWithRules,
+	buildPlannerPrompt,
 	buildReviewerPrompt,
 	parseReviewerOutput,
 	REVIEW_VERDICT_APPROVE_TOKEN,
@@ -49,5 +51,39 @@ describe("stage prompts", () => {
 		expect(withoutPlan).not.toContain("<implementation_plan>");
 		expect(withoutPlan).toContain('<diff base="main">');
 		expect(withoutPlan.trimEnd().endsWith(REVIEW_VERDICT_CHANGES_TOKEN)).toBe(true);
+	});
+});
+
+describe("project rules in stage prompts", () => {
+	const rules = "- Never edit generated files.";
+
+	it("gives the rules to the planner, the task agent and the reviewer", () => {
+		expect(buildPlannerPrompt("Add a flag.", rules)).toContain(`<project_rules>`);
+		expect(buildPlannerPrompt("Add a flag.", rules)).toContain(rules);
+
+		const executorPrompt = buildExecutorPromptWithRules("Add a flag.", rules);
+		expect(executorPrompt.startsWith("Add a flag.")).toBe(true);
+		expect(executorPrompt).toContain(rules);
+
+		const reviewerPrompt = buildReviewerPrompt({
+			taskPrompt: "Add a flag.",
+			baseRef: "main",
+			diff: "diff --git a/x b/x",
+			plan: null,
+			projectRules: rules,
+		});
+		expect(reviewerPrompt).toContain("violations of the project rules below");
+		expect(reviewerPrompt).toContain(rules);
+		expect(reviewerPrompt.trimEnd().endsWith(REVIEW_VERDICT_CHANGES_TOKEN)).toBe(true);
+	});
+
+	it("leaves prompts unchanged when the project has no rules", () => {
+		expect(buildPlannerPrompt("Add a flag.")).not.toContain("<project_rules>");
+		expect(buildExecutorPromptWithRules("Add a flag.", "  ")).toBe("Add a flag.");
+		// A resumed task with no prompt gets no rules-only message.
+		expect(buildExecutorPromptWithRules("", rules)).toBe("");
+		expect(buildReviewerPrompt({ taskPrompt: "Add a flag.", baseRef: "main", diff: "", plan: null })).not.toContain(
+			"project rules",
+		);
 	});
 });
