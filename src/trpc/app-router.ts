@@ -85,6 +85,8 @@ import type {
 	RuntimeTaskSessionStartResponse,
 	RuntimeTaskSessionStopRequest,
 	RuntimeTaskSessionStopResponse,
+	RuntimeTaskStateBeforeHooksRequest,
+	RuntimeTaskStateBeforeHooksResponse,
 	RuntimeTaskWorkspaceInfoRequest,
 	RuntimeTaskWorkspaceInfoResponse,
 	RuntimeUpdateStatusResponse,
@@ -180,6 +182,8 @@ import {
 	runtimeTaskSessionStartResponseSchema,
 	runtimeTaskSessionStopRequestSchema,
 	runtimeTaskSessionStopResponseSchema,
+	runtimeTaskStateBeforeHooksRequestSchema,
+	runtimeTaskStateBeforeHooksResponseSchema,
 	runtimeTaskWorkspaceInfoRequestSchema,
 	runtimeTaskWorkspaceInfoResponseSchema,
 	runtimeUpdateStatusResponseSchema,
@@ -346,6 +350,10 @@ export interface RuntimeTrpcContext {
 			scope: RuntimeTrpcWorkspaceScope,
 			input: RuntimeTaskCommitLandedRequest,
 		) => Promise<RuntimeTaskCommitLandedResponse>;
+		runTaskStateBeforeHooks: (
+			scope: RuntimeTrpcWorkspaceScope,
+			input: RuntimeTaskStateBeforeHooksRequest,
+		) => Promise<RuntimeTaskStateBeforeHooksResponse>;
 		searchFiles: (
 			scope: RuntimeTrpcWorkspaceScope,
 			input: RuntimeWorkspaceFileSearchRequest,
@@ -663,6 +671,12 @@ export const runtimeAppRouter = t.router({
 			.output(runtimeWorktreeDeleteResponseSchema)
 			.mutation(async ({ ctx, input }) => {
 				return await ctx.workspaceApi.deleteWorktree(ctx.workspaceScope, input);
+			}),
+		runTaskStateBeforeHooks: workspaceProcedure
+			.input(runtimeTaskStateBeforeHooksRequestSchema)
+			.output(runtimeTaskStateBeforeHooksResponseSchema)
+			.mutation(async ({ ctx, input }) => {
+				return await ctx.workspaceApi.runTaskStateBeforeHooks(ctx.workspaceScope, input);
 			}),
 		checkTaskCommitLanded: workspaceProcedure
 			.input(runtimeTaskCommitLandedRequestSchema)

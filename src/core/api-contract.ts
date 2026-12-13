@@ -980,10 +980,40 @@ export const runtimeTaskDefaultsSettingsSchema = z.object({
 });
 export type RuntimeTaskDefaultsSettings = z.infer<typeof runtimeTaskDefaultsSettingsSchema>;
 
+// A shell command run when a task enters a state. "before" hooks run before the move and can stop it
+// (only where a move can still be stopped: starting a task, and moving it to Done); "after" hooks
+// run once the move is saved and only warn when they fail.
+export const runtimeTaskStateSchema = z.enum(["backlog", "in_progress", "review", "done"]);
+export type RuntimeTaskState = z.infer<typeof runtimeTaskStateSchema>;
+export const runtimeTaskStateHookPhaseSchema = z.enum(["before", "after"]);
+export type RuntimeTaskStateHookPhase = z.infer<typeof runtimeTaskStateHookPhaseSchema>;
+export const runtimeTaskStateHookSchema = z.object({
+	id: z.string(),
+	state: runtimeTaskStateSchema,
+	phase: runtimeTaskStateHookPhaseSchema,
+	command: z.string(),
+	enabled: z.boolean(),
+	timeoutSeconds: z.number().int().positive(),
+});
+export type RuntimeTaskStateHook = z.infer<typeof runtimeTaskStateHookSchema>;
+
+export const runtimeTaskStateBeforeHooksRequestSchema = z.object({
+	taskId: z.string(),
+	toState: runtimeTaskStateSchema,
+});
+export type RuntimeTaskStateBeforeHooksRequest = z.infer<typeof runtimeTaskStateBeforeHooksRequestSchema>;
+export const runtimeTaskStateBeforeHooksResponseSchema = z.object({
+	ok: z.boolean(),
+	blocked: z.boolean(),
+	message: z.string().optional(),
+});
+export type RuntimeTaskStateBeforeHooksResponse = z.infer<typeof runtimeTaskStateBeforeHooksResponseSchema>;
+
 export const runtimeWorkflowAgentsSettingsSchema = z.object({
 	planner: runtimeWorkflowStageSettingsSchema,
 	reviewer: runtimeWorkflowReviewerSettingsSchema,
 	taskDefaults: runtimeTaskDefaultsSettingsSchema.optional(),
+	stateHooks: z.array(runtimeTaskStateHookSchema).optional(),
 });
 export type RuntimeWorkflowAgentsSettings = z.infer<typeof runtimeWorkflowAgentsSettingsSchema>;
 

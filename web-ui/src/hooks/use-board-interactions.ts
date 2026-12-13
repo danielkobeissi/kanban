@@ -517,6 +517,25 @@ export function useBoardInteractions({
 		});
 	}, [programmaticCardMoveCycle, sessions, setBoard, setSelectedTaskId, tryProgrammaticCardMove]);
 
+	const runBeforeDoneHooks = useCallback(
+		async (task: BoardCard): Promise<{ blocked: boolean; message?: string }> => {
+			if (!currentProjectId) {
+				return { blocked: false };
+			}
+			try {
+				return await getRuntimeTrpcClient(currentProjectId).workspace.runTaskStateBeforeHooks.mutate({
+					taskId: task.id,
+					toState: "done",
+				});
+			} catch (error) {
+				// Kanban could not reach its runtime; let the move go ahead rather than strand the card.
+				console.warn("Could not run before-Done hooks", error);
+				return { blocked: false };
+			}
+		},
+		[currentProjectId],
+	);
+
 	const { confirmMoveTaskToTrash, handleCreateDependency, handleDeleteDependency, requestMoveTaskToTrash } =
 		useLinkedBacklogTaskActions({
 			board,
@@ -528,6 +547,7 @@ export function useBoardInteractions({
 			kickoffTaskInProgress,
 			startBacklogTaskWithAnimation,
 			waitForBacklogStartAnimationAvailability: waitForProgrammaticCardMoveAvailability,
+			runBeforeDoneHooks,
 		});
 
 	useEffect(() => {

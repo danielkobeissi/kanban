@@ -8,6 +8,7 @@ import type {
 	RuntimeGitSyncResponse,
 	RuntimeTaskCommitLandedResponse,
 	RuntimeTaskSessionSummary,
+	RuntimeTaskStateBeforeHooksResponse,
 	RuntimeWorkspaceChangesMode,
 	RuntimeWorkspaceFileSearchResponse,
 	RuntimeWorkspaceStateResponse,
@@ -19,6 +20,7 @@ import {
 } from "../core/api-validation";
 import { saveWorkspaceState, WorkspaceStateConflictError } from "../state/workspace-state";
 import type { TerminalSessionManager } from "../terminal/session-manager";
+import { columnToTaskState, type TaskStateHookService } from "../workflow/task-state-hooks";
 import {
 	createEmptyWorkspaceChangesResponse,
 	getWorkspaceChanges,
@@ -46,6 +48,8 @@ export interface CreateWorkspaceApiDependencies {
 	broadcastRuntimeWorkspaceStateUpdated: (workspaceId: string, workspacePath: string) => Promise<void> | void;
 	broadcastRuntimeProjectsUpdated: (preferredCurrentProjectId: string | null) => Promise<void> | void;
 	buildWorkspaceStateSnapshot: (workspaceId: string, workspacePath: string) => Promise<RuntimeWorkspaceStateResponse>;
+	/** Runs the user's task state hooks; left out, no hooks run. */
+	taskStateHooks?: TaskStateHookService;
 }
 
 function normalizeOptionalTaskWorkspaceScopeInput(
@@ -335,6 +339,39 @@ export function createWorkspaceApi(deps: CreateWorkspaceApiDependencies): Runtim
 				taskId: body.taskId,
 			});
 		},
+		runTaskStateBeforeHooks: async (workspaceScope, input) => {
+			const hooks = deps.taskStateHooks;
+			if (!hooks) {
+				return { ok: true, blocked: false } satisfies RuntimeTaskStateBeforeHooksResponse;
+			}
+			try {
+				const snapshot = await deps.buildWorkspaceStateSnapshot(
+					workspaceScope.workspaceId,
+					workspaceScope.workspacePath,
+				);
+				const column = snapshot.board.columns.find((candidate) =>
+					candidate.cards.some((card) => card.id === input.taskId),
+				);
+				const card = column?.cards.find((candidate) => candidate.id === input.taskId);
+				if (!column || !card) {
+					return { ok: true, blocked: false } satisfies RuntimeTaskStateBeforeHooksResponse;
+				}
+				const result = await hooks.runBeforeHooks(workspaceScope, {
+					taskId: card.id,
+					title: card.title,
+					baseRef: card.baseRef,
+					from: columnToTaskState(column.id),
+					to: input.toState,
+				});
+				return { ok: true, blocked: result.blocked, message: result.message };
+			} catch (error) {
+				return {
+					ok: false,
+					blocked: true,
+					message: error instanceof Error ? error.message : String(error),
+				} satisfies RuntimeTaskStateBeforeHooksResponse;
+			}
+		},
 		checkTaskCommitLanded: async (workspaceScope, input) => {
 			try {
 				const taskScope = normalizeRequiredTaskWorkspaceScopeInput(input);
@@ -377,9 +414,22 @@ export function createWorkspaceApi(deps: CreateWorkspaceApiDependencies): Runtim
 			} satisfies RuntimeWorkspaceFileSearchResponse;
 		},
 		loadState: async (workspaceScope) => {
-			return await deps.buildWorkspaceStateSnapshot(workspaceScope.workspaceId, workspaceScope.workspacePath);
+			const snapshot = await deps.buildWorkspaceStateSnapshot(
+				workspaceScope.workspaceId,
+				workspaceScope.workspacePath,
+			);
+			void deps.taskStateHooks?.observeBoard(workspaceScope, snapshot.board);
+			return snapshot;
 		},
 		notifyStateUpdated: async (workspaceScope) => {
+			// The CLI (for example the Kanban Agent) saved the board itself: run its moves' after hooks.
+			if (deps.taskStateHooks) {
+				const hooks = deps.taskStateHooks;
+				void deps
+					.buildWorkspaceStateSnapshot(workspaceScope.workspaceId, workspaceScope.workspacePath)
+					.then((snapshot) => hooks.observeBoard(workspaceScope, snapshot.board))
+					.catch(() => null);
+			}
 			void deps.broadcastRuntimeWorkspaceStateUpdated(workspaceScope.workspaceId, workspaceScope.workspacePath);
 			void deps.broadcastRuntimeProjectsUpdated(workspaceScope.workspaceId);
 			return {
@@ -396,6 +446,7 @@ export function createWorkspaceApi(deps: CreateWorkspaceApiDependencies): Runtim
 					input.sessions[summary.taskId] = summary;
 				}
 				const response = await saveWorkspaceState(workspaceScope.workspacePath, input);
+				void deps.taskStateHooks?.observeBoard(workspaceScope, response.board);
 				void deps.broadcastRuntimeWorkspaceStateUpdated(workspaceScope.workspaceId, workspaceScope.workspacePath);
 				void deps.broadcastRuntimeProjectsUpdated(workspaceScope.workspaceId);
 				return response;

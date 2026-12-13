@@ -506,4 +506,21 @@ describe("runtime-config workflow agents", () => {
 				.taskDefaults,
 		).toEqual({ autoReviewEnabled: true, autoReviewMode: "commit" });
 	});
+
+	it("keeps valid task state hooks, drops invalid ones, and clamps timeouts", () => {
+		expect(
+			normalizeWorkflowAgentsSettings({
+				stateHooks: [
+					{ id: "a", state: "done", phase: "before", command: " npm test ", enabled: true, timeoutSeconds: 9999 },
+					{ state: "review", phase: "after", command: "notify" },
+					{ id: "bad-state", state: "archived", phase: "after", command: "x" },
+					{ id: "no-command", state: "done", phase: "after", command: "  " },
+				],
+			}).stateHooks,
+		).toEqual([
+			{ id: "a", state: "done", phase: "before", command: "npm test", enabled: true, timeoutSeconds: 600 },
+			{ id: "hook-2", state: "review", phase: "after", command: "notify", enabled: true, timeoutSeconds: 60 },
+		]);
+		expect(normalizeWorkflowAgentsSettings({ stateHooks: [] })).not.toHaveProperty("stateHooks");
+	});
 });

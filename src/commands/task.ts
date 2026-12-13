@@ -863,6 +863,14 @@ async function trashTaskById(input: {
 	workspaceRepoPath: string;
 	runtimeClient: ReturnType<typeof createRuntimeTrpcClient>;
 }): Promise<TrashTaskExecutionResult> {
+	// The user's before-Done hooks can stop the move; the runtime runs them.
+	const beforeHooks = await input.runtimeClient.workspace.runTaskStateBeforeHooks
+		.mutate({ taskId: input.taskId, toState: "done" })
+		.catch(() => null);
+	if (beforeHooks?.blocked) {
+		throw new Error(beforeHooks.message ?? `A before-Done hook stopped task "${input.taskId}".`);
+	}
+
 	const mutation = await mutateWorkspaceState<TrashTaskMutationValue>(input.workspaceRepoPath, (latestState) => {
 		const latestRecord = findTaskRecord(latestState, input.taskId);
 		if (!latestRecord) {

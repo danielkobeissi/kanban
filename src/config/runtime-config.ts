@@ -8,7 +8,10 @@ import { getRuntimeAgentCatalogEntry, isRuntimeAgentLaunchSupported } from "../c
 import {
 	type RuntimeAgentId,
 	type RuntimeProjectShortcut,
+	type RuntimeTaskStateHook,
 	type RuntimeWorkflowAgentsSettings,
+	runtimeTaskStateHookPhaseSchema,
+	runtimeTaskStateSchema,
 	runtimeWorkflowStageAgentIdSchema,
 } from "../core/api-contract";
 import { type LockRequest, lockedFileSystem } from "../fs/locked-file-system";
@@ -142,6 +145,39 @@ function normalizeWorkflowStage(
 	};
 }
 
+const DEFAULT_TASK_STATE_HOOK_TIMEOUT_SECONDS = 60;
+const MAX_TASK_STATE_HOOK_TIMEOUT_SECONDS = 600;
+
+function normalizeTaskStateHooks(value: unknown): RuntimeTaskStateHook[] {
+	if (!Array.isArray(value)) {
+		return [];
+	}
+	const hooks: RuntimeTaskStateHook[] = [];
+	for (const [index, entry] of value.entries()) {
+		const record = readRecord(entry);
+		const state = runtimeTaskStateSchema.safeParse(record?.state);
+		const phase = runtimeTaskStateHookPhaseSchema.safeParse(record?.phase);
+		const command = typeof record?.command === "string" ? record.command.trim() : "";
+		if (!record || !state.success || !phase.success || !command) {
+			continue;
+		}
+		const rawTimeout = record.timeoutSeconds;
+		const timeoutSeconds =
+			typeof rawTimeout === "number" && Number.isFinite(rawTimeout)
+				? Math.min(MAX_TASK_STATE_HOOK_TIMEOUT_SECONDS, Math.max(1, Math.round(rawTimeout)))
+				: DEFAULT_TASK_STATE_HOOK_TIMEOUT_SECONDS;
+		hooks.push({
+			id: typeof record.id === "string" && record.id.trim() ? record.id.trim() : `hook-${index + 1}`,
+			state: state.data,
+			phase: phase.data,
+			command,
+			enabled: typeof record.enabled === "boolean" ? record.enabled : true,
+			timeoutSeconds,
+		});
+	}
+	return hooks;
+}
+
 export function normalizeWorkflowAgentsSettings(value: unknown): RuntimeWorkflowAgentsSettings {
 	const record = readRecord(value);
 	const defaults = DEFAULT_WORKFLOW_AGENTS_SETTINGS;
@@ -153,6 +189,7 @@ export function normalizeWorkflowAgentsSettings(value: unknown): RuntimeWorkflow
 			: defaults.reviewer.maxRounds;
 	const taskDefaultsRecord = readRecord(record?.taskDefaults);
 	const fallbackTaskDefaults = defaults.taskDefaults ?? { autoReviewEnabled: false, autoReviewMode: "commit" };
+	const stateHooks = normalizeTaskStateHooks(record?.stateHooks);
 	return {
 		planner: normalizeWorkflowStage(record?.planner, defaults.planner),
 		reviewer: { ...normalizeWorkflowStage(reviewerRecord, defaults.reviewer), maxRounds },
@@ -166,6 +203,8 @@ export function normalizeWorkflowAgentsSettings(value: unknown): RuntimeWorkflow
 					? taskDefaultsRecord.autoReviewMode
 					: fallbackTaskDefaults.autoReviewMode,
 		},
+		// Left out when empty, so configs without hooks stay as they were.
+		...(stateHooks.length > 0 ? { stateHooks } : {}),
 	};
 }
 

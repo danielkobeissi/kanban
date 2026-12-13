@@ -52,6 +52,7 @@ import { resolveTaskTitle } from "../core/task-title.js";
 import { openInBrowser } from "../server/browser";
 import { buildRuntimeConfigResponse, resolveAgentCommand } from "../terminal/agent-registry";
 import type { TerminalSessionManager } from "../terminal/session-manager";
+import type { TaskStateHookService } from "../workflow/task-state-hooks";
 import { planTask, reviewTask } from "../workflow/task-workflow-service";
 import { resolveTaskCwd } from "../workspace/task-worktree";
 import { captureTaskTurnCheckpoint } from "../workspace/turn-checkpoints";
@@ -74,6 +75,8 @@ export interface CreateRuntimeApiDependencies {
 	prepareForStateReset?: () => Promise<void>;
 	getUpdateStatus: () => RuntimeUpdateStatusResponse;
 	runUpdateNow: () => Promise<RuntimeRunUpdateResponse>;
+	/** Runs the user's task state hooks; left out, no hooks run. */
+	taskStateHooks?: TaskStateHookService;
 }
 
 async function resolveExistingTaskCwdOrEnsure(options: {
@@ -192,6 +195,24 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 				const shouldCaptureTurnCheckpoint = !body.resumeFromTrash && !isHomeAgentSessionId(body.taskId);
 				const isRestart = body.restart === true && !body.resumeFromTrash && !isHomeAgentSessionId(body.taskId);
 				const kickoffPrompt = isRestart ? buildTaskRestartPrompt(body.prompt) : body.prompt;
+
+				// Starting a task moves it to In Progress, so its before hooks can stop the start.
+				if (deps.taskStateHooks && !isRestart && !body.resumeFromTrash && !isHomeAgentSessionId(body.taskId)) {
+					const beforeHooks = await deps.taskStateHooks.runBeforeHooks(workspaceScope, {
+						taskId: body.taskId,
+						title: body.taskTitle?.trim() || body.taskId,
+						baseRef: body.baseRef,
+						from: "backlog",
+						to: "in_progress",
+					});
+					if (beforeHooks.blocked) {
+						return {
+							ok: false,
+							summary: null,
+							error: beforeHooks.message ?? "A before-In Progress hook stopped this task from starting.",
+						};
+					}
+				}
 
 				// Planner stage: a separate read-only agent researches the task and writes a plan
 				// that is handed to the executor as part of its kickoff prompt.

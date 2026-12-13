@@ -29,6 +29,7 @@ export function useLinkedBacklogTaskActions({
 	kickoffTaskInProgress,
 	startBacklogTaskWithAnimation,
 	waitForBacklogStartAnimationAvailability,
+	runBeforeDoneHooks,
 }: {
 	board: BoardData;
 	setBoard: Dispatch<SetStateAction<BoardData>>;
@@ -44,6 +45,8 @@ export function useLinkedBacklogTaskActions({
 	) => Promise<boolean>;
 	startBacklogTaskWithAnimation?: (task: BoardCard) => Promise<boolean>;
 	waitForBacklogStartAnimationAvailability?: () => Promise<void>;
+	/** The user's before-Done hooks; `blocked` keeps the task out of Done. */
+	runBeforeDoneHooks?: (task: BoardCard) => Promise<{ blocked: boolean; message?: string }>;
 }): {
 	handleCreateDependency: (fromTaskId: string, toTaskId: string) => void;
 	handleDeleteDependency: (dependencyId: string) => void;
@@ -181,11 +184,44 @@ export function useLinkedBacklogTaskActions({
 		],
 	);
 
+	// Runs the before-Done hooks. When they stop the move, a card that was already dragged to Done
+	// goes back to the column it came from. Returns whether the move may go ahead.
+	const passBeforeDoneHooks = useCallback(
+		async (task: BoardCard, fromColumnId: BoardColumnId): Promise<boolean> => {
+			if (!runBeforeDoneHooks || fromColumnId === "trash") {
+				return true;
+			}
+			const result = await runBeforeDoneHooks(task);
+			if (!result.blocked) {
+				return true;
+			}
+			setBoard((currentBoard) => {
+				const currentSelection = findCardSelection(currentBoard, task.id);
+				if (!currentSelection || currentSelection.column.id !== "trash") {
+					return currentBoard;
+				}
+				const reverted = moveTaskToColumn(currentBoard, task.id, fromColumnId);
+				return reverted.moved ? reverted.board : currentBoard;
+			});
+			showAppToast({
+				intent: "warning",
+				icon: "warning-sign",
+				message: result.message ?? `A before-Done hook stopped "${task.title}" from moving to Done.`,
+				timeout: 10_000,
+			});
+			return false;
+		},
+		[runBeforeDoneHooks, setBoard],
+	);
+
 	const requestMoveTaskToTrash = useCallback(
-		async (taskId: string, _fromColumnId: BoardColumnId, options?: RequestMoveTaskToTrashOptions): Promise<void> => {
+		async (taskId: string, fromColumnId: BoardColumnId, options?: RequestMoveTaskToTrashOptions): Promise<void> => {
 			const boardSnapshot = boardRef.current;
 			const selection = findCardSelection(boardSnapshot, taskId);
 			if (!selection) {
+				return;
+			}
+			if (!(await passBeforeDoneHooks(selection.card, fromColumnId))) {
 				return;
 			}
 
@@ -209,13 +245,17 @@ export function useLinkedBacklogTaskActions({
 			moveSelectionIfOptimisticMoveIsConfirmed();
 			await performMoveTaskToTrash(selection.card, boardSnapshot);
 		},
-		[performMoveTaskToTrash, setSelectedTaskId],
+		[passBeforeDoneHooks, performMoveTaskToTrash, setSelectedTaskId],
 	);
 
 	return {
 		handleCreateDependency,
 		handleDeleteDependency,
 		confirmMoveTaskToTrash: async (task: BoardCard, currentBoard?: BoardData) => {
+			const columnId = findCardSelection(currentBoard ?? boardRef.current, task.id)?.column.id;
+			if (columnId && !(await passBeforeDoneHooks(task, columnId))) {
+				return;
+			}
 			await performMoveTaskToTrash(task, currentBoard);
 		},
 		requestMoveTaskToTrash,

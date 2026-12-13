@@ -2,6 +2,7 @@ import * as RadixSwitch from "@radix-ui/react-switch";
 import { getRuntimeAgentCatalogEntry } from "@runtime-agent-catalog";
 import type React from "react";
 
+import { TaskStateHooksSettingsSection } from "@/components/shared/task-state-hooks-settings-section";
 import { NativeSelect } from "@/components/ui/native-select";
 import type {
 	RuntimeTaskDefaultsSettings,
@@ -136,6 +137,11 @@ export function WorkflowAgentsSettingsSection({
 				value={value.taskDefaults ?? FALLBACK_TASK_DEFAULTS}
 				disabled={disabled}
 				onChange={(taskDefaults) => onChange({ ...value, taskDefaults })}
+			/>
+			<TaskStateHooksSettingsSection
+				hooks={value.stateHooks ?? []}
+				disabled={disabled}
+				onChange={(stateHooks) => onChange({ ...value, stateHooks })}
 			/>
 		</>
 	);
