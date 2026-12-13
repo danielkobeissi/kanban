@@ -11,6 +11,7 @@ import {
 	type RuntimeTaskStateHook,
 	type RuntimeWorkflowAgentsSettings,
 	runtimeTaskStateHookPhaseSchema,
+	runtimeTaskStateHookTargetSchema,
 	runtimeTaskStateSchema,
 	runtimeWorkflowStageAgentIdSchema,
 } from "../core/api-contract";
@@ -18,6 +19,7 @@ import { type LockRequest, lockedFileSystem } from "../fs/locked-file-system";
 import { detectInstalledCommands } from "../terminal/agent-registry";
 import { normalizeProjectRules, readProjectRules, writeProjectRules } from "./project-rules";
 import { areRuntimeProjectShortcutsEqual } from "./shortcut-utils";
+import { isSupportedInstructionHook } from "./task-state-instruction-hooks";
 
 interface RuntimeGlobalConfigFileShape {
 	selectedAgentId?: RuntimeAgentId;
@@ -152,6 +154,8 @@ function normalizeWorkflowStage(
 const DEFAULT_TASK_STATE_HOOK_TIMEOUT_SECONDS = 60;
 const MAX_TASK_STATE_HOOK_TIMEOUT_SECONDS = 600;
 
+const MAX_TASK_STATE_HOOK_INSTRUCTION_LENGTH = 4000;
+
 function normalizeTaskStateHooks(value: unknown): RuntimeTaskStateHook[] {
 	if (!Array.isArray(value)) {
 		return [];
@@ -162,7 +166,16 @@ function normalizeTaskStateHooks(value: unknown): RuntimeTaskStateHook[] {
 		const state = runtimeTaskStateSchema.safeParse(record?.state);
 		const phase = runtimeTaskStateHookPhaseSchema.safeParse(record?.phase);
 		const command = typeof record?.command === "string" ? record.command.trim() : "";
-		if (!record || !state.success || !phase.success || !command) {
+		const isInstruction = record?.type === "instruction";
+		const instruction =
+			typeof record?.instruction === "string"
+				? record.instruction.trim().slice(0, MAX_TASK_STATE_HOOK_INSTRUCTION_LENGTH)
+				: "";
+		const target = runtimeTaskStateHookTargetSchema.safeParse(record?.target);
+		if (!record || !state.success || !phase.success || !(isInstruction ? instruction : command)) {
+			continue;
+		}
+		if (isInstruction && !isSupportedInstructionHook(target.data ?? "task_agent", state.data, phase.data)) {
 			continue;
 		}
 		const rawTimeout = record.timeoutSeconds;
@@ -174,7 +187,8 @@ function normalizeTaskStateHooks(value: unknown): RuntimeTaskStateHook[] {
 			id: typeof record.id === "string" && record.id.trim() ? record.id.trim() : `hook-${index + 1}`,
 			state: state.data,
 			phase: phase.data,
-			command,
+			command: isInstruction ? "" : command,
+			...(isInstruction ? { type: "instruction" as const, instruction, target: target.data ?? "task_agent" } : {}),
 			enabled: typeof record.enabled === "boolean" ? record.enabled : true,
 			timeoutSeconds,
 		});

@@ -45,6 +45,7 @@ import { createHooksApi } from "../trpc/hooks-api";
 import { createProjectsApi } from "../trpc/projects-api";
 import { createRuntimeApi } from "../trpc/runtime-api";
 import { createWorkspaceApi } from "../trpc/workspace-api";
+import { createAgentInstructionDelivery } from "../workflow/agent-instruction-delivery";
 import { createTaskStateHookService } from "../workflow/task-state-hooks";
 import { resolveTaskCwd } from "../workspace/task-worktree";
 import { getWebUiDir, normalizeRequestPath, readAsset } from "./assets";
@@ -173,6 +174,10 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 	// One instance for the whole runtime: it remembers the last board of each project, to tell
 	// which cards moved when a new board is saved.
 	const taskStateHooks = createTaskStateHookService({
+		deliverInstruction: createAgentInstructionDelivery({
+			getTerminalManager: getScopedTerminalManager,
+			getClineService: getScopedClineTaskSessionService,
+		}),
 		loadHooks: async (scope) =>
 			(await deps.workspaceRegistry.loadScopedRuntimeConfig(scope)).workflowAgents.stateHooks ?? [],
 		resolveWorktreePath: async (scope, transition) =>

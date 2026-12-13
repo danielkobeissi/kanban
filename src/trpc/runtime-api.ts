@@ -266,6 +266,12 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 					}
 				}
 				executorPrompt = buildExecutorPromptWithRules(executorPrompt, projectRules);
+				if (deps.taskStateHooks && !body.resumeFromTrash && !isHomeAgentSessionId(body.taskId)) {
+					const instructions = await deps.taskStateHooks.getKickoffInstructions(workspaceScope);
+					if (instructions && executorPrompt.trim()) {
+						executorPrompt = `${executorPrompt.trimEnd()}\n\n---\nInstructions from the project's task state hooks:\n\n${instructions}`;
+					}
+				}
 
 				// Per-task config source-of-truth precedence:
 				//

@@ -550,5 +550,26 @@ describe("runtime-config workflow agents", () => {
 			{ id: "hook-2", state: "review", phase: "after", command: "notify", enabled: true, timeoutSeconds: 60 },
 		]);
 		expect(normalizeWorkflowAgentsSettings({ stateHooks: [] })).not.toHaveProperty("stateHooks");
+		expect(
+			normalizeWorkflowAgentsSettings({
+				stateHooks: [
+					{ id: "i", type: "instruction", state: "review", phase: "after", instruction: " Add docs. " },
+					// A task agent cannot take an instruction once its task is Done.
+					{ id: "j", type: "instruction", target: "task_agent", state: "done", phase: "after", instruction: "x" },
+				],
+			}).stateHooks,
+		).toEqual([
+			{
+				id: "i",
+				type: "instruction",
+				target: "task_agent",
+				instruction: "Add docs.",
+				state: "review",
+				phase: "after",
+				command: "",
+				enabled: true,
+				timeoutSeconds: 60,
+			},
+		]);
 	});
 });

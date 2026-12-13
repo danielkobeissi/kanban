@@ -4,7 +4,13 @@ import type React from "react";
 
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
-import type { RuntimeTaskState, RuntimeTaskStateHook, RuntimeTaskStateHookPhase } from "@/runtime/types";
+import type {
+	RuntimeTaskState,
+	RuntimeTaskStateHook,
+	RuntimeTaskStateHookPhase,
+	RuntimeTaskStateHookTarget,
+	RuntimeTaskStateHookType,
+} from "@/runtime/types";
 
 const TASK_STATE_OPTIONS: ReadonlyArray<{ value: RuntimeTaskState; label: string }> = [
 	{ value: "backlog", label: "Backlog" },
@@ -15,6 +21,20 @@ const TASK_STATE_OPTIONS: ReadonlyArray<{ value: RuntimeTaskState; label: string
 // Before hooks can only stop a move where it has not happened yet: starting a task and moving it to Done.
 const STATES_WITH_BEFORE_HOOKS: ReadonlySet<RuntimeTaskState> = new Set(["in_progress", "done"]);
 const DEFAULT_HOOK_TIMEOUT_SECONDS = 60;
+// A task agent can only take an instruction when it starts and when it stops for Review.
+const TASK_AGENT_INSTRUCTION_STATES: ReadonlySet<RuntimeTaskState> = new Set(["in_progress", "review"]);
+
+// Changing the type, target or state can leave a combination that cannot work; this repairs it.
+function toSupportedHook(hook: RuntimeTaskStateHook): RuntimeTaskStateHook {
+	if (hook.type !== "instruction") {
+		return STATES_WITH_BEFORE_HOOKS.has(hook.state) ? hook : { ...hook, phase: "after" };
+	}
+	if (hook.target === "kanban_agent") {
+		return { ...hook, phase: "after" };
+	}
+	const state = TASK_AGENT_INSTRUCTION_STATES.has(hook.state) ? hook.state : "review";
+	return { ...hook, state, phase: state === "in_progress" ? "before" : "after" };
+}
 
 function createHook(): RuntimeTaskStateHook {
 	return {
@@ -39,7 +59,12 @@ function TaskStateHookRow({
 	onRemove: () => void;
 }): React.ReactElement {
 	const fieldsDisabled = disabled || !hook.enabled;
-	const canRunBefore = STATES_WITH_BEFORE_HOOKS.has(hook.state);
+	const isInstruction = hook.type === "instruction";
+	const isTaskAgentInstruction = isInstruction && hook.target !== "kanban_agent";
+	const canRunBefore = isInstruction
+		? isTaskAgentInstruction && hook.state === "in_progress"
+		: STATES_WITH_BEFORE_HOOKS.has(hook.state);
+	const canRunAfter = !(isTaskAgentInstruction && hook.state === "in_progress");
 	return (
 		<div className="flex flex-wrap items-center gap-2 py-2 border-t border-border first:border-t-0">
 			<RadixSwitch.Root
@@ -52,6 +77,33 @@ function TaskStateHookRow({
 				<RadixSwitch.Thumb className="block h-4 w-4 rounded-full bg-white shadow-sm transition-transform translate-x-0.5 data-[state=checked]:translate-x-[18px]" />
 			</RadixSwitch.Root>
 			<NativeSelect
+				value={hook.type ?? "command"}
+				onChange={(event) => {
+					const type = event.target.value as RuntimeTaskStateHookType;
+					onChange(toSupportedHook({ ...hook, type, target: hook.target ?? "task_agent" }));
+				}}
+				disabled={fieldsDisabled}
+				aria-label="Hook type"
+				style={{ minWidth: 150 }}
+			>
+				<option value="command">Shell command</option>
+				<option value="instruction">LLM instruction</option>
+			</NativeSelect>
+			{isInstruction ? (
+				<NativeSelect
+					value={hook.target ?? "task_agent"}
+					onChange={(event) =>
+						onChange(toSupportedHook({ ...hook, target: event.target.value as RuntimeTaskStateHookTarget }))
+					}
+					disabled={fieldsDisabled}
+					aria-label="Agent that gets the instruction"
+					style={{ minWidth: 130 }}
+				>
+					<option value="task_agent">Task agent</option>
+					<option value="kanban_agent">Kanban Agent</option>
+				</NativeSelect>
+			) : null}
+			<NativeSelect
 				value={hook.phase}
 				onChange={(event) => onChange({ ...hook, phase: event.target.value as RuntimeTaskStateHookPhase })}
 				disabled={fieldsDisabled}
@@ -61,51 +113,68 @@ function TaskStateHookRow({
 				<option value="before" disabled={!canRunBefore}>
 					Before
 				</option>
-				<option value="after">After</option>
+				<option value="after" disabled={!canRunAfter}>
+					After
+				</option>
 			</NativeSelect>
 			<NativeSelect
 				value={hook.state}
-				onChange={(event) => {
-					const state = event.target.value as RuntimeTaskState;
-					onChange({ ...hook, state, phase: STATES_WITH_BEFORE_HOOKS.has(state) ? hook.phase : "after" });
-				}}
+				onChange={(event) => onChange(toSupportedHook({ ...hook, state: event.target.value as RuntimeTaskState }))}
 				disabled={fieldsDisabled}
 				aria-label="Task state"
 				style={{ minWidth: 130 }}
 			>
 				{TASK_STATE_OPTIONS.map((option) => (
-					<option key={option.value} value={option.value}>
+					<option
+						key={option.value}
+						value={option.value}
+						disabled={isTaskAgentInstruction && !TASK_AGENT_INSTRUCTION_STATES.has(option.value)}
+					>
 						{option.label}
 					</option>
 				))}
 			</NativeSelect>
-			<input
-				type="text"
-				value={hook.command}
-				onChange={(event) => onChange({ ...hook, command: event.target.value })}
-				placeholder="Shell command, e.g. npm test"
-				disabled={fieldsDisabled}
-				spellCheck={false}
-				aria-label="Hook command"
-				className="h-8 min-w-[220px] flex-1 rounded-md border border-border bg-surface-2 px-2 text-[13px] text-text-primary font-mono placeholder:text-text-tertiary focus:border-border-focus focus:outline-none disabled:opacity-40"
-			/>
-			<input
-				type="number"
-				min={1}
-				max={600}
-				value={hook.timeoutSeconds}
-				onChange={(event) =>
-					onChange({
-						...hook,
-						timeoutSeconds: Math.max(1, Number(event.target.value) || DEFAULT_HOOK_TIMEOUT_SECONDS),
-					})
-				}
-				disabled={fieldsDisabled}
-				aria-label="Timeout in seconds"
-				title="Timeout in seconds"
-				className="h-8 w-20 rounded-md border border-border bg-surface-2 px-2 text-[13px] text-text-primary focus:border-border-focus focus:outline-none disabled:opacity-40"
-			/>
-			<span className="text-text-tertiary text-[12px]">s</span>
+			{isInstruction ? (
+				<textarea
+					value={hook.instruction ?? ""}
+					onChange={(event) => onChange({ ...hook, instruction: event.target.value })}
+					placeholder="What the agent should do, e.g. Update the changelog for this change."
+					disabled={fieldsDisabled}
+					rows={2}
+					aria-label="Instruction for the agent"
+					className="min-h-8 w-full rounded-md border border-border bg-surface-2 px-2 py-1 text-[13px] text-text-primary placeholder:text-text-tertiary focus:border-border-focus focus:outline-none disabled:opacity-40 resize-y"
+				/>
+			) : (
+				<>
+					<input
+						type="text"
+						value={hook.command}
+						onChange={(event) => onChange({ ...hook, command: event.target.value })}
+						placeholder="Shell command, e.g. npm test"
+						disabled={fieldsDisabled}
+						spellCheck={false}
+						aria-label="Hook command"
+						className="h-8 min-w-[220px] flex-1 rounded-md border border-border bg-surface-2 px-2 text-[13px] text-text-primary font-mono placeholder:text-text-tertiary focus:border-border-focus focus:outline-none disabled:opacity-40"
+					/>
+					<input
+						type="number"
+						min={1}
+						max={600}
+						value={hook.timeoutSeconds}
+						onChange={(event) =>
+							onChange({
+								...hook,
+								timeoutSeconds: Math.max(1, Number(event.target.value) || DEFAULT_HOOK_TIMEOUT_SECONDS),
+							})
+						}
+						disabled={fieldsDisabled}
+						aria-label="Timeout in seconds"
+						title="Timeout in seconds"
+						className="h-8 w-20 rounded-md border border-border bg-surface-2 px-2 text-[13px] text-text-primary focus:border-border-focus focus:outline-none disabled:opacity-40"
+					/>
+					<span className="text-text-tertiary text-[12px]">s</span>
+				</>
+			)}
 			<Button
 				variant="ghost"
 				size="sm"
@@ -134,11 +203,15 @@ export function TaskStateHooksSettingsSection({
 		<div className="rounded-lg border border-border bg-surface-0 px-4 py-3 mb-4">
 			<span className="text-[13px] font-medium text-text-primary">Task state hooks</span>
 			<p className="text-text-secondary text-[13px] mt-2 mb-2">
-				Shell commands that run in the project folder when a task changes state. A failing <em>before</em> hook
-				stops the move (only for In Progress, when a task starts, and Done). A failing <em>after</em> hook only
-				shows a warning in the Kanban log. Hooks get <code>KANBAN_TASK_ID</code>, <code>KANBAN_TASK_TITLE</code>,{" "}
-				<code>KANBAN_FROM_STATE</code>, <code>KANBAN_TO_STATE</code>, <code>KANBAN_HOOK_PHASE</code>,{" "}
-				<code>KANBAN_TASK_WORKTREE</code> and <code>KANBAN_PROJECT_PATH</code>.
+				Run a shell command, or send an instruction to an agent, when a task changes state. Commands run in the
+				project folder; a failing <em>before</em> command stops the move (In Progress and Done only). They get{" "}
+				<code>KANBAN_TASK_ID</code>, <code>KANBAN_TASK_TITLE</code>, <code>KANBAN_FROM_STATE</code>,{" "}
+				<code>KANBAN_TO_STATE</code>, <code>KANBAN_TASK_WORKTREE</code> and <code>KANBAN_PROJECT_PATH</code>.
+			</p>
+			<p className="text-text-secondary text-[13px] mt-0 mb-2">
+				An instruction for the task agent is added to its starting prompt (before In Progress) or sent when it
+				reaches Review. One for the Kanban Agent is sent after the change, if its panel has a running session. Each
+				instruction is sent once per task.
 			</p>
 			{hooks.map((hook, index) => (
 				<TaskStateHookRow

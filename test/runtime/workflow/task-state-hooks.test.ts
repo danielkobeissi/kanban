@@ -252,3 +252,75 @@ describe("createTaskStateHookService", () => {
 		await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining("timed out after 5s")));
 	});
 });
+
+describe("instruction hooks", () => {
+	const instructionHook = (overrides: Partial<RuntimeTaskStateHook>) =>
+		hook({
+			type: "instruction",
+			command: "",
+			instruction: "Update the changelog.",
+			target: "task_agent",
+			...overrides,
+		});
+
+	it("sends the task agent its Review instruction only once per task, and never runs it as a command", async () => {
+		const runCommand = succeedingRunner();
+		const deliverInstruction = vi.fn(async () => ({ delivered: true }));
+		const service = createTaskStateHookService({
+			loadHooks: async () => [instructionHook({ state: "review" })],
+			runCommand,
+			deliverInstruction,
+		});
+
+		await service.observeBoard(scope, createBoard({ in_progress: ["t1"] }));
+		await service.observeBoard(scope, createBoard({ review: ["t1"] }));
+		await vi.waitFor(() => expect(deliverInstruction).toHaveBeenCalledTimes(1));
+		// The agent works on the instruction and comes back to Review.
+		await service.observeBoard(scope, createBoard({ in_progress: ["t1"] }));
+		await service.observeBoard(scope, createBoard({ review: ["t1"] }));
+		await new Promise((resolve) => setTimeout(resolve, 20));
+
+		expect(deliverInstruction).toHaveBeenCalledTimes(1);
+		expect(deliverInstruction).toHaveBeenCalledWith(scope, {
+			target: "task_agent",
+			taskId: "t1",
+			text: expect.stringContaining("Update the changelog."),
+		});
+		expect(runCommand).not.toHaveBeenCalled();
+	});
+
+	it("tries again when the instruction could not be sent, and tells the Kanban Agent what moved", async () => {
+		const warn = vi.fn();
+		const deliverInstruction = vi
+			.fn()
+			.mockResolvedValueOnce({ delivered: false, reason: "the Kanban Agent is not running" })
+			.mockResolvedValue({ delivered: true });
+		const service = createTaskStateHookService({
+			loadHooks: async () => [instructionHook({ state: "done", target: "kanban_agent" })],
+			deliverInstruction,
+			warn,
+		});
+
+		await service.observeBoard(scope, createBoard({ review: ["t1"] }));
+		await service.observeBoard(scope, createBoard({ trash: ["t1"] }));
+		await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining("is not running")));
+		await service.observeBoard(scope, createBoard({ review: ["t1"] }));
+		await service.observeBoard(scope, createBoard({ trash: ["t1"] }));
+
+		await vi.waitFor(() => expect(deliverInstruction).toHaveBeenCalledTimes(2));
+		expect(deliverInstruction.mock.calls[1]?.[1].text).toContain('task "Task t1" (id t1) moved from Review to Done');
+	});
+
+	it("gives the starting prompt only the task agent's In Progress instructions", async () => {
+		const service = createTaskStateHookService({
+			loadHooks: async () => [
+				instructionHook({ id: "a", state: "in_progress", phase: "before", instruction: "Write tests first." }),
+				instructionHook({ id: "b", state: "review" }),
+				instructionHook({ id: "c", state: "in_progress", target: "kanban_agent" }),
+				instructionHook({ id: "d", state: "in_progress", phase: "before", enabled: false }),
+			],
+		});
+
+		expect(await service.getKickoffInstructions(scope)).toBe("Write tests first.");
+	});
+});

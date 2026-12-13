@@ -987,8 +987,20 @@ export const runtimeTaskStateSchema = z.enum(["backlog", "in_progress", "review"
 export type RuntimeTaskState = z.infer<typeof runtimeTaskStateSchema>;
 export const runtimeTaskStateHookPhaseSchema = z.enum(["before", "after"]);
 export type RuntimeTaskStateHookPhase = z.infer<typeof runtimeTaskStateHookPhaseSchema>;
+/** A hook either runs a shell command or sends an instruction to an agent. */
+export const runtimeTaskStateHookTypeSchema = z.enum(["command", "instruction"]);
+export type RuntimeTaskStateHookType = z.infer<typeof runtimeTaskStateHookTypeSchema>;
+
+export const runtimeTaskStateHookTargetSchema = z.enum(["task_agent", "kanban_agent"]);
+export type RuntimeTaskStateHookTarget = z.infer<typeof runtimeTaskStateHookTargetSchema>;
+
 export const runtimeTaskStateHookSchema = z.object({
 	id: z.string(),
+	/** Absent means "command". */
+	type: runtimeTaskStateHookTypeSchema.optional(),
+	/** For instruction hooks: the text, and the agent that gets it. */
+	instruction: z.string().optional(),
+	target: runtimeTaskStateHookTargetSchema.optional(),
 	state: runtimeTaskStateSchema,
 	phase: runtimeTaskStateHookPhaseSchema,
 	command: z.string(),

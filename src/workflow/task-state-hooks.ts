@@ -1,5 +1,5 @@
-// Runs the user's task state hooks: shell commands configured per state (Backlog, In Progress,
-// Review, Done) and phase.
+// Runs the user's task state hooks: shell commands, or instructions to an agent, configured per
+// state (Backlog, In Progress, Review, Done) and phase.
 //
 // - "after" hooks run once a move is saved. The runtime remembers the last board it saw for each
 //   project and diffs every newly saved board against it, so moves made from the UI, by automation
@@ -16,6 +16,7 @@ import type {
 	RuntimeTaskState,
 	RuntimeTaskStateHook,
 	RuntimeTaskStateHookPhase,
+	RuntimeTaskStateHookTarget,
 } from "../core/api-contract";
 import { terminateProcessForTimeout } from "../server/process-termination";
 
@@ -103,7 +104,47 @@ export function selectTaskStateHooks(
 	state: RuntimeTaskState,
 	phase: RuntimeTaskStateHookPhase,
 ): RuntimeTaskStateHook[] {
-	return hooks.filter((hook) => hook.enabled && hook.state === state && hook.phase === phase);
+	return hooks.filter(
+		(hook) => hook.type !== "instruction" && hook.enabled && hook.state === state && hook.phase === phase,
+	);
+}
+
+export interface DeliverInstructionInput {
+	target: RuntimeTaskStateHookTarget;
+	taskId: string;
+	text: string;
+}
+
+export type DeliverInstruction = (
+	scope: TaskStateHookScope,
+	input: DeliverInstructionInput,
+) => Promise<{ delivered: boolean; reason?: string }>;
+
+function buildInstructionMessage(
+	target: RuntimeTaskStateHookTarget,
+	transition: TaskStateTransition,
+	instruction: string,
+): string {
+	if (target === "task_agent") {
+		return `Kanban state hook: this task reached ${describeTaskState(transition.to)}.\n\n${instruction}`;
+	}
+	const from = transition.from ? ` from ${describeTaskState(transition.from)}` : "";
+	return `Kanban state hook: task "${transition.title}" (id ${transition.taskId}) moved${from} to ${describeTaskState(transition.to)}.\n\n${instruction}`;
+}
+
+// Task agent instructions for In Progress go into the starting prompt, so only the rest are sent.
+function selectAfterInstructionHooks(
+	hooks: readonly RuntimeTaskStateHook[],
+	state: RuntimeTaskState,
+): RuntimeTaskStateHook[] {
+	return hooks.filter(
+		(hook) =>
+			hook.enabled &&
+			hook.type === "instruction" &&
+			hook.phase === "after" &&
+			hook.state === state &&
+			((hook.target ?? "task_agent") === "kanban_agent" || state === "review"),
+	);
 }
 
 export function buildTaskStateHookEnv(
@@ -209,6 +250,8 @@ export interface TaskStateHookServiceDependencies {
 	resolveWorktreePath?: (scope: TaskStateHookScope, transition: TaskStateTransition) => Promise<string | null>;
 	runCommand?: HookCommandRunner;
 	warn?: (message: string) => void;
+	/** Sends an instruction hook's text to a running agent; left out, instruction hooks are not sent. */
+	deliverInstruction?: DeliverInstruction;
 	/** How long after hooks wait past the longest before hook for its verdict. */
 	decisionGraceMs?: number;
 	/** How long an unused before-hook verdict is kept. */
@@ -240,6 +283,8 @@ export interface TaskStateHookService {
 	 * every move. The first board seen for a project only becomes the baseline.
 	 */
 	observeBoard: (scope: TaskStateHookScope, board: RuntimeBoardData) => Promise<void>;
+	/** The instructions to add to a task agent's starting prompt ("before In Progress"), or "". */
+	getKickoffInstructions: (scope: TaskStateHookScope) => Promise<string>;
 }
 
 export function createTaskStateHookService(deps: TaskStateHookServiceDependencies): TaskStateHookService {
@@ -307,6 +352,45 @@ export function createTaskStateHookService(deps: TaskStateHookServiceDependencie
 		return approved;
 	};
 
+	// One send per task and hook: an instruction sent at Review makes the agent work and come back
+	// to Review, which would otherwise send it again for ever.
+	const sentInstructionKeys = new Set<string>();
+
+	const sendInstructions = async (
+		scope: TaskStateHookScope,
+		hooks: readonly RuntimeTaskStateHook[],
+		transition: TaskStateTransition,
+	): Promise<void> => {
+		if (!deps.deliverInstruction) {
+			return;
+		}
+		for (const hook of selectAfterInstructionHooks(hooks, transition.to)) {
+			const key = `${scope.workspaceId}:${transition.taskId}:${hook.id}`;
+			if (sentInstructionKeys.has(key)) {
+				continue;
+			}
+			sentInstructionKeys.add(key);
+			const target = hook.target ?? "task_agent";
+			const result = await deps
+				.deliverInstruction(scope, {
+					target,
+					taskId: transition.taskId,
+					text: buildInstructionMessage(target, transition, hook.instruction ?? ""),
+				})
+				.catch((error: unknown) => ({
+					delivered: false,
+					reason: error instanceof Error ? error.message : String(error),
+				}));
+			if (!result.delivered) {
+				// Not sent, so the next time the task reaches this state may try again.
+				sentInstructionKeys.delete(key);
+				warn(
+					`Instruction hook for ${describeTaskState(transition.to)} was not sent for "${transition.title}": ${result.reason ?? "unknown reason"}`,
+				);
+			}
+		}
+	};
+
 	const buildContext = async (
 		scope: TaskStateHookScope,
 		transition: TaskStateTransition,
@@ -335,6 +419,7 @@ export function createTaskStateHookService(deps: TaskStateHookServiceDependencie
 				return;
 			}
 		}
+		await sendInstructions(scope, hooks, transition);
 		const result = await runTaskStateHooks({
 			hooks,
 			phase: "after",
@@ -380,6 +465,20 @@ export function createTaskStateHookService(deps: TaskStateHookServiceDependencie
 				decision?.resolve(false);
 				throw error;
 			}
+		},
+		getKickoffInstructions: async (scope) => {
+			const hooks = await deps.loadHooks(scope);
+			return hooks
+				.filter(
+					(hook) =>
+						hook.enabled &&
+						hook.type === "instruction" &&
+						(hook.target ?? "task_agent") === "task_agent" &&
+						hook.state === "in_progress",
+				)
+				.map((hook) => hook.instruction?.trim() ?? "")
+				.filter(Boolean)
+				.join("\n\n");
 		},
 		observeBoard: (scope, board) => {
 			const previousRun = queueByWorkspaceId.get(scope.workspaceId) ?? Promise.resolve();

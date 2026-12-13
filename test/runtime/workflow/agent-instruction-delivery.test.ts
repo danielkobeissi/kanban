@@ -1,0 +1,71 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { createDefaultSummary } from "../../../src/cline-sdk/cline-session-state";
+import type { RuntimeTaskSessionSummary } from "../../../src/core/api-contract";
+import { createAgentInstructionDelivery } from "../../../src/workflow/agent-instruction-delivery";
+
+const scope = { workspaceId: "workspace-1", workspacePath: "/repo" };
+
+function summary(overrides: Partial<RuntimeTaskSessionSummary>): RuntimeTaskSessionSummary {
+	return { ...createDefaultSummary("t1"), agentId: "claude", state: "awaiting_review", pid: 1, ...overrides };
+}
+
+function createDelivery(terminalSummaries: RuntimeTaskSessionSummary[]) {
+	const writes: string[] = [];
+	const terminalManager = {
+		listSummaries: () => terminalSummaries,
+		writeInput: vi.fn((_taskId: string, data: Buffer) => {
+			writes.push(data.toString("utf8"));
+			return terminalSummaries[0] ?? null;
+		}),
+	};
+	const deliver = createAgentInstructionDelivery({
+		getTerminalManager: async () => terminalManager as never,
+		getClineService: async () => ({ listSummaries: () => [], sendTaskSessionInput: vi.fn() }) as never,
+		submitDelayMs: 0,
+	});
+	return { deliver, writes, terminalManager };
+}
+
+describe("createAgentInstructionDelivery", () => {
+	it("pastes the instruction into the task's terminal agent and submits it", async () => {
+		const { deliver, writes } = createDelivery([summary({})]);
+
+		const result = await deliver(scope, { target: "task_agent", taskId: "t1", text: "line one\nline two" });
+
+		expect(result.delivered).toBe(true);
+		expect(writes).toEqual(["\u001b[200~line one\nline two\u001b[201~", "\r"]);
+	});
+
+	it("types nothing while the agent is asking for an approval", async () => {
+		const { deliver, writes } = createDelivery([
+			summary({
+				latestHookActivity: {
+					activityText: "Waiting for approval",
+					toolName: null,
+					toolInputSummary: null,
+					finalMessage: null,
+					hookEventName: "PermissionRequest",
+					notificationType: null,
+					source: "claude",
+				},
+			}),
+		]);
+
+		const result = await deliver(scope, { target: "task_agent", taskId: "t1", text: "go" });
+
+		expect(result).toMatchObject({ delivered: false, reason: expect.stringContaining("approval") });
+		expect(writes).toEqual([]);
+	});
+
+	it("finds this project's Kanban Agent, and reports when it is not running", async () => {
+		const home = summary({ taskId: "__home_agent__:workspace-1:claude" });
+		const running = createDelivery([summary({}), home]);
+		await running.deliver(scope, { target: "kanban_agent", taskId: "t1", text: "go" });
+		expect(running.terminalManager.writeInput.mock.calls[0]?.[0]).toBe(home.taskId);
+
+		const stopped = createDelivery([summary({ taskId: "__home_agent__:other:claude" })]);
+		const result = await stopped.deliver(scope, { target: "kanban_agent", taskId: "t1", text: "go" });
+		expect(result).toMatchObject({ delivered: false, reason: "the Kanban Agent is not running" });
+	});
+});
