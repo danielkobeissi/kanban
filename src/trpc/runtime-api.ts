@@ -22,6 +22,7 @@ import {
 import type {
 	RuntimeCommandRunResponse,
 	RuntimeRunUpdateResponse,
+	RuntimeTaskSessionSummary,
 	RuntimeUpdateStatusResponse,
 } from "../core/api-contract";
 import {
@@ -54,7 +55,7 @@ import { openInBrowser } from "../server/browser";
 import { buildRuntimeConfigResponse, resolveAgentCommand } from "../terminal/agent-registry";
 import type { TerminalSessionManager } from "../terminal/session-manager";
 import type { TaskStateHookService } from "../workflow/task-state-hooks";
-import { planTask, reviewTask } from "../workflow/task-workflow-service";
+import { buildPlanningSessionSummary, planTask, reviewTask } from "../workflow/task-workflow-service";
 import { buildExecutorPromptWithRules } from "../workflow/workflow-prompts";
 import { resolveTaskCwd } from "../workspace/task-worktree";
 import { captureTaskTurnCheckpoint } from "../workspace/turn-checkpoints";
@@ -79,6 +80,13 @@ export interface CreateRuntimeApiDependencies {
 	runUpdateNow: () => Promise<RuntimeRunUpdateResponse>;
 	/** Runs the user's task state hooks; left out, no hooks run. */
 	taskStateHooks?: TaskStateHookService;
+	/** Shows a task's status while its planner runs (a summary), and clears it (null) afterwards. */
+	setTaskPlanningSummary?: (
+		scope: RuntimeTrpcWorkspaceScope,
+		taskId: string,
+		summary: RuntimeTaskSessionSummary | null,
+		options?: { broadcastCleared?: boolean },
+	) => void;
 }
 
 async function resolveExistingTaskCwdOrEnsure(options: {
@@ -225,6 +233,14 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 					: await readProjectRules(workspaceScope.workspacePath);
 				let executorPrompt = kickoffPrompt;
 				if (plannerSettings.enabled && !body.resumeFromTrash && !isHomeAgentSessionId(body.taskId)) {
+					deps.setTaskPlanningSummary?.(
+						workspaceScope,
+						body.taskId,
+						buildPlanningSessionSummary({
+							taskId: body.taskId,
+							workspacePath: taskCwd,
+						}),
+					);
 					try {
 						executorPrompt = await planTask({
 							workspaceId: workspaceScope.workspaceId,
@@ -237,11 +253,16 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 						});
 					} catch (error) {
 						const message = error instanceof Error ? error.message : String(error);
+						// No agent session follows, so the board must be told the planning status is gone.
+						deps.setTaskPlanningSummary?.(workspaceScope, body.taskId, null, { broadcastCleared: true });
 						return {
 							ok: false,
 							summary: null,
 							error: `Planner failed: ${message}`,
 						};
+					} finally {
+						// The agent session started next reports its own status.
+						deps.setTaskPlanningSummary?.(workspaceScope, body.taskId, null);
 					}
 				}
 				executorPrompt = buildExecutorPromptWithRules(executorPrompt, projectRules);

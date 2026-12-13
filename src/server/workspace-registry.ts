@@ -4,6 +4,7 @@ import type {
 	RuntimeBoardData,
 	RuntimeProjectSummary,
 	RuntimeProjectTaskCounts,
+	RuntimeTaskSessionSummary,
 	RuntimeWorkspaceStateResponse,
 } from "../core/api-contract";
 import {
@@ -74,6 +75,8 @@ export interface WorkspaceRegistry {
 		taskCounts: RuntimeProjectTaskCounts;
 	}) => RuntimeProjectSummary;
 	buildWorkspaceStateSnapshot: (workspaceId: string, workspacePath: string) => Promise<RuntimeWorkspaceStateResponse>;
+	/** Shows (or, with null, clears) the status of a task whose planner runs before its agent session exists. */
+	setTaskPlanningSummary: (workspaceId: string, taskId: string, summary: RuntimeTaskSessionSummary | null) => void;
 	buildProjectsPayload: (preferredCurrentProjectId: string | null) => Promise<{
 		currentProjectId: string | null;
 		projects: RuntimeProjectSummary[];
@@ -203,6 +206,7 @@ export async function createWorkspaceRegistry(deps: CreateWorkspaceRegistryDepen
 	);
 	const projectTaskCountsByWorkspaceId = new Map<string, RuntimeProjectTaskCounts>();
 	const terminalManagersByWorkspaceId = new Map<string, TerminalSessionManager>();
+	const planningSummariesByWorkspaceId = new Map<string, Map<string, RuntimeTaskSessionSummary>>();
 	const terminalManagerLoadPromises = new Map<string, Promise<TerminalSessionManager>>();
 
 	const rememberWorkspace = (workspaceId: string, repoPath: string): void => {
@@ -321,7 +325,28 @@ export async function createWorkspaceRegistry(deps: CreateWorkspaceRegistryDepen
 		for (const summary of terminalManager.listSummaries()) {
 			response.sessions[summary.taskId] = summary;
 		}
+		for (const summary of planningSummariesByWorkspaceId.get(workspaceId)?.values() ?? []) {
+			response.sessions[summary.taskId] = summary;
+		}
 		return response;
+	};
+
+	const setTaskPlanningSummary = (
+		workspaceId: string,
+		taskId: string,
+		summary: RuntimeTaskSessionSummary | null,
+	): void => {
+		const summaries = planningSummariesByWorkspaceId.get(workspaceId) ?? new Map<string, RuntimeTaskSessionSummary>();
+		if (summary) {
+			summaries.set(taskId, summary);
+		} else {
+			summaries.delete(taskId);
+		}
+		if (summaries.size > 0) {
+			planningSummariesByWorkspaceId.set(workspaceId, summaries);
+		} else {
+			planningSummariesByWorkspaceId.delete(workspaceId);
+		}
 	};
 
 	const buildProjectsPayload = async (preferredCurrentProjectId: string | null) => {
@@ -462,6 +487,7 @@ export async function createWorkspaceRegistry(deps: CreateWorkspaceRegistryDepen
 		summarizeProjectTaskCounts,
 		createProjectSummary: toProjectSummary,
 		buildWorkspaceStateSnapshot,
+		setTaskPlanningSummary,
 		buildProjectsPayload,
 		resolveWorkspaceForStream,
 		listManagedWorkspaces: () => {

@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import { createHTTPHandler } from "@trpc/server/adapters/standalone";
 import { handleClineMcpOauthCallback } from "../cline-sdk/cline-mcp-runtime-service";
+import { createDefaultSummary } from "../cline-sdk/cline-session-state";
 import {
 	type ClineTaskSessionService,
 	createInMemoryClineTaskSessionService,
@@ -225,6 +226,17 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				getUpdateStatus: deps.getUpdateStatus,
 				runUpdateNow: deps.runUpdateNow,
 				taskStateHooks,
+				setTaskPlanningSummary: (scope, taskId, summary, options) => {
+					deps.workspaceRegistry.setTaskPlanningSummary(scope.workspaceId, taskId, summary);
+					if (summary) {
+						deps.runtimeStateHub.broadcastTaskSessionSummary(scope.workspaceId, summary);
+					} else if (options?.broadcastCleared) {
+						deps.runtimeStateHub.broadcastTaskSessionSummary(scope.workspaceId, {
+							...createDefaultSummary(taskId),
+							agentId: null,
+						});
+					}
+				},
 			}),
 			workspaceApi: createWorkspaceApi({
 				ensureTerminalManagerForWorkspace: deps.ensureTerminalManagerForWorkspace,

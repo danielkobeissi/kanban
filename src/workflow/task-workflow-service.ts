@@ -8,6 +8,7 @@
 // runTaskReview; the planner runs inside task session start.
 import type {
 	RuntimeTaskReviewResponse,
+	RuntimeTaskSessionSummary,
 	RuntimeWorkflowReviewerSettings,
 	RuntimeWorkflowStageSettings,
 } from "../core/api-contract";
@@ -56,6 +57,46 @@ export async function planTask(input: PlanTaskInput): Promise<string> {
 	});
 	await writeTaskPlan(input.workspaceId, input.taskId, plan);
 	return buildExecutorPromptWithPlan(input.taskPrompt, plan);
+}
+
+/**
+ * The session status shown on a task while its planner runs: no agent session exists yet, so
+ * without it the card would show nothing for the minutes the planner takes.
+ */
+export function buildPlanningSessionSummary(input: {
+	taskId: string;
+	workspacePath: string;
+	now?: number;
+}): RuntimeTaskSessionSummary {
+	const now = input.now ?? Date.now();
+	return {
+		taskId: input.taskId,
+		state: "running",
+		mode: null,
+		// Not the planner's agent: the board picks the task's chat or terminal view from this id,
+		// and the task's own agent is only known once its session starts.
+		agentId: null,
+		workspacePath: input.workspacePath,
+		pid: null,
+		startedAt: now,
+		updatedAt: now,
+		lastOutputAt: null,
+		reviewReason: null,
+		exitCode: null,
+		lastHookAt: now,
+		latestHookActivity: {
+			activityText: "Planning: the planner agent is writing the implementation plan",
+			toolName: null,
+			toolInputSummary: null,
+			finalMessage: null,
+			hookEventName: null,
+			notificationType: null,
+			source: "kanban-planner",
+		},
+		warningMessage: null,
+		latestTurnCheckpoint: null,
+		previousTurnCheckpoint: null,
+	};
 }
 
 export interface ReviewTaskInput {

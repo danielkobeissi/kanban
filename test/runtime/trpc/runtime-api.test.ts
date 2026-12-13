@@ -59,6 +59,15 @@ const browserMocks = vi.hoisted(() => ({
 	openInBrowser: vi.fn(),
 }));
 
+const workflowServiceMocks = vi.hoisted(() => ({
+	planTask: vi.fn(),
+}));
+
+vi.mock("../../../src/workflow/task-workflow-service.js", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../../src/workflow/task-workflow-service")>()),
+	planTask: workflowServiceMocks.planTask,
+}));
+
 vi.mock("../../../src/terminal/agent-registry.js", () => ({
 	resolveAgentCommand: agentRegistryMocks.resolveAgentCommand,
 	buildRuntimeConfigResponse: agentRegistryMocks.buildRuntimeConfigResponse,
@@ -509,6 +518,84 @@ describe("createRuntimeApi startTaskSession", () => {
 				prompt: expect.stringContaining("this task was restarted"),
 			}),
 		);
+	});
+
+	it("shows a planning status while the planner runs, then hands the task to its agent", async () => {
+		taskWorktreeMocks.resolveTaskCwd.mockResolvedValue("/tmp/existing-worktree");
+		const setTaskPlanningSummary = vi.fn();
+		workflowServiceMocks.planTask.mockImplementation(async () => {
+			// The planning status is up before the planner starts, and still up while it runs.
+			expect(setTaskPlanningSummary).toHaveBeenCalledTimes(1);
+			return "Investigate startup freeze\n\n<implementation_plan>plan</implementation_plan>";
+		});
+		const terminalManager = {
+			startTaskSession: vi.fn(async () => createSummary()),
+			applyTurnCheckpoint: vi.fn(),
+		};
+		const config = createRuntimeConfigState();
+		config.workflowAgents = {
+			...DEFAULT_WORKFLOW_AGENTS_SETTINGS,
+			planner: { enabled: true, agentId: "claude", model: "" },
+		};
+		const api = createTestRuntimeApi({
+			getActiveWorkspaceId: vi.fn(() => "workspace-1"),
+			loadScopedRuntimeConfig: vi.fn(async () => config),
+			setActiveRuntimeConfig: vi.fn(),
+			getScopedTerminalManager: vi.fn(async () => terminalManager as never),
+			getScopedClineTaskSessionService: vi.fn(async () => createClineTaskSessionServiceMock() as never),
+			resolveInteractiveShellCommand: vi.fn(),
+			runCommand: vi.fn(),
+			setTaskPlanningSummary,
+		});
+		const scope = { workspaceId: "workspace-1", workspacePath: "/tmp/repo" };
+
+		const response = await api.startTaskSession(scope, {
+			taskId: "task-1",
+			baseRef: "main",
+			prompt: "Investigate startup freeze",
+		});
+
+		expect(response.ok).toBe(true);
+		expect(setTaskPlanningSummary).toHaveBeenNthCalledWith(
+			1,
+			scope,
+			"task-1",
+			expect.objectContaining({
+				state: "running",
+				latestHookActivity: expect.objectContaining({ activityText: expect.stringContaining("Planning") }),
+			}),
+		);
+		expect(setTaskPlanningSummary).toHaveBeenLastCalledWith(scope, "task-1", null);
+		expect(terminalManager.startTaskSession).toHaveBeenCalledWith(
+			expect.objectContaining({ prompt: expect.stringContaining("<implementation_plan>plan") }),
+		);
+	});
+
+	it("clears the planning status on the board when the planner fails", async () => {
+		taskWorktreeMocks.resolveTaskCwd.mockResolvedValue("/tmp/existing-worktree");
+		const setTaskPlanningSummary = vi.fn();
+		workflowServiceMocks.planTask.mockRejectedValue(new Error("claude exited with code 1"));
+		const config = createRuntimeConfigState();
+		config.workflowAgents = {
+			...DEFAULT_WORKFLOW_AGENTS_SETTINGS,
+			planner: { enabled: true, agentId: "claude", model: "" },
+		};
+		const api = createTestRuntimeApi({
+			getActiveWorkspaceId: vi.fn(() => "workspace-1"),
+			loadScopedRuntimeConfig: vi.fn(async () => config),
+			setActiveRuntimeConfig: vi.fn(),
+			getScopedTerminalManager: vi.fn(async () => ({ startTaskSession: vi.fn() }) as never),
+			getScopedClineTaskSessionService: vi.fn(async () => createClineTaskSessionServiceMock() as never),
+			resolveInteractiveShellCommand: vi.fn(),
+			runCommand: vi.fn(),
+			setTaskPlanningSummary,
+		});
+		const scope = { workspaceId: "workspace-1", workspacePath: "/tmp/repo" };
+
+		const response = await api.startTaskSession(scope, { taskId: "task-1", baseRef: "main", prompt: "Fix it" });
+
+		expect(response).toMatchObject({ ok: false, error: "Planner failed: claude exited with code 1" });
+		expect(setTaskPlanningSummary).toHaveBeenCalledWith(scope, "task-1", null, { broadcastCleared: true });
 	});
 
 	it("ensures the worktree when no existing task cwd is available", async () => {

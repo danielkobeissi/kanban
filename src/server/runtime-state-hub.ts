@@ -57,6 +57,8 @@ export interface RuntimeStateHub {
 	broadcastClineMcpAuthStatusesUpdated: (statuses: RuntimeClineMcpServerAuthStatus[]) => void;
 	bumpClineSessionContextVersion: () => void;
 	broadcastTaskReadyForReview: (workspaceId: string, taskId: string) => void;
+	/** Sends one task's session status to the project's open boards. */
+	broadcastTaskSessionSummary: (workspaceId: string, summary: RuntimeTaskSessionSummary) => void;
 	close: () => Promise<void>;
 }
 
@@ -552,6 +554,7 @@ export function createRuntimeStateHub(deps: CreateRuntimeStateHubDependencies): 
 		broadcastClineMcpAuthStatusesUpdated,
 		bumpClineSessionContextVersion,
 		broadcastTaskReadyForReview,
+		broadcastTaskSessionSummary: queueTaskSessionSummaryBroadcast,
 		close: async () => {
 			for (const timer of taskSessionBroadcastTimersByWorkspaceId.values()) {
 				clearTimeout(timer);
