@@ -37,9 +37,9 @@ function createRunCommand(
 }
 
 describe("pickDirectoryPathFromSystemDialog", () => {
-	it("falls back to kdialog when zenity is unavailable on linux", () => {
+	it("falls back to kdialog when zenity is unavailable on linux", async () => {
 		const commands: RecordedCommand[] = [];
-		const selectedPath = pickDirectoryPathFromSystemDialog({
+		const selectedPath = await pickDirectoryPathFromSystemDialog({
 			platform: "linux",
 			cwd: "/tmp",
 			runCommand: createRunCommand(
@@ -71,9 +71,9 @@ describe("pickDirectoryPathFromSystemDialog", () => {
 		]);
 	});
 
-	it("returns null when the picker is cancelled", () => {
+	it("returns null when the picker is cancelled", async () => {
 		const commands: RecordedCommand[] = [];
-		const selectedPath = pickDirectoryPathFromSystemDialog({
+		const selectedPath = await pickDirectoryPathFromSystemDialog({
 			platform: "linux",
 			runCommand: createRunCommand(
 				{
@@ -94,9 +94,9 @@ describe("pickDirectoryPathFromSystemDialog", () => {
 		]);
 	});
 
-	it("throws a clear error when no linux picker commands are installed", () => {
+	it("throws a clear error when no linux picker commands are installed", async () => {
 		const commands: RecordedCommand[] = [];
-		expect(() =>
+		await expect(
 			pickDirectoryPathFromSystemDialog({
 				platform: "linux",
 				runCommand: createRunCommand(
@@ -117,11 +117,11 @@ describe("pickDirectoryPathFromSystemDialog", () => {
 					commands,
 				),
 			}),
-		).toThrow('Could not open directory picker. Install "zenity" or "kdialog" and try again.');
+		).rejects.toThrow('Could not open directory picker. Install "zenity" or "kdialog" and try again.');
 	});
 
-	it("throws command stderr when picker fails for a real error", () => {
-		expect(() =>
+	it("throws command stderr when picker fails for a real error", async () => {
+		await expect(
 			pickDirectoryPathFromSystemDialog({
 				platform: "linux",
 				runCommand: createRunCommand(
@@ -134,13 +134,13 @@ describe("pickDirectoryPathFromSystemDialog", () => {
 					[],
 				),
 			}),
-		).toThrow("Could not open directory picker via zenity: Gtk warning");
+		).rejects.toThrow("Could not open directory picker via zenity: Gtk warning");
 	});
 });
 
-it("uses powershell on windows when available", () => {
+it("uses powershell on windows when available", async () => {
 	const commands: RecordedCommand[] = [];
-	const selectedPath = pickDirectoryPathFromSystemDialog({
+	const selectedPath = await pickDirectoryPathFromSystemDialog({
 		platform: "win32",
 		runCommand: createRunCommand(
 			{
@@ -158,9 +158,9 @@ it("uses powershell on windows when available", () => {
 	expect(commands[0]?.args.slice(0, 3)).toEqual(["-NoProfile", "-STA", "-Command"]);
 });
 
-it("falls back to pwsh when powershell is unavailable on windows", () => {
+it("falls back to pwsh when powershell is unavailable on windows", async () => {
 	const commands: RecordedCommand[] = [];
-	const selectedPath = pickDirectoryPathFromSystemDialog({
+	const selectedPath = await pickDirectoryPathFromSystemDialog({
 		platform: "win32",
 		runCommand: createRunCommand(
 			{
@@ -182,8 +182,8 @@ it("falls back to pwsh when powershell is unavailable on windows", () => {
 	expect(commands.map((entry) => entry.command)).toEqual(["powershell", "pwsh"]);
 });
 
-it("returns null when windows picker is cancelled", () => {
-	const selectedPath = pickDirectoryPathFromSystemDialog({
+it("returns null when windows picker is cancelled", async () => {
+	const selectedPath = await pickDirectoryPathFromSystemDialog({
 		platform: "win32",
 		runCommand: createRunCommand(
 			{
@@ -198,8 +198,8 @@ it("returns null when windows picker is cancelled", () => {
 	expect(selectedPath).toBeNull();
 });
 
-it("throws a clear error when no windows picker commands are installed", () => {
-	expect(() =>
+it("throws a clear error when no windows picker commands are installed", async () => {
+	await expect(
 		pickDirectoryPathFromSystemDialog({
 			platform: "win32",
 			runCommand: createRunCommand(
@@ -220,5 +220,5 @@ it("throws a clear error when no windows picker commands are installed", () => {
 				[],
 			),
 		}),
-	).toThrow('Could not open directory picker. Install PowerShell ("powershell" or "pwsh") and try again.');
+	).rejects.toThrow('Could not open directory picker. Install PowerShell ("powershell" or "pwsh") and try again.');
 });

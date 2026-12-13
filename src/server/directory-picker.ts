@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, type spawnSync } from "node:child_process";
 
 interface DirectoryPickerCommandCandidate {
 	command: string;
@@ -10,7 +10,15 @@ type DirectoryPickerCommandResult =
 	| { kind: "cancelled" }
 	| { kind: "unavailable" };
 
-type RunCommand = (command: string, args: string[]) => ReturnType<typeof spawnSync>;
+type DirectoryPickerCommandOutput = Pick<
+	ReturnType<typeof spawnSync>,
+	"status" | "signal" | "stdout" | "stderr" | "error"
+>;
+
+type RunCommand = (
+	command: string,
+	args: string[],
+) => DirectoryPickerCommandOutput | Promise<DirectoryPickerCommandOutput>;
 
 interface PickDirectoryPathFromSystemDialogOptions {
 	platform?: NodeJS.Platform;
@@ -21,10 +29,22 @@ interface PickDirectoryPathFromSystemDialogOptions {
 const WINDOWS_DIRECTORY_PICKER_SCRIPT = [
 	"$ErrorActionPreference = 'Stop'",
 	"Add-Type -AssemblyName System.Windows.Forms",
+	"Add-Type -AssemblyName System.Drawing",
 	"$dialog = New-Object System.Windows.Forms.FolderBrowserDialog",
 	"$dialog.Description = 'Select a project folder'",
 	"$dialog.ShowNewFolderButton = $false",
-	"if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($dialog.SelectedPath) }",
+	// Kanban's server has no window of its own, so an unowned dialog opens behind the
+	// browser and the click on "Add project" looks like it did nothing. A hidden topmost
+	// owner form brings the dialog to the front.
+	"$owner = New-Object System.Windows.Forms.Form",
+	"$owner.TopMost = $true",
+	"$owner.ShowInTaskbar = $false",
+	"$owner.StartPosition = 'CenterScreen'",
+	"$owner.Size = New-Object System.Drawing.Size(1, 1)",
+	"$owner.Opacity = 0",
+	"$owner.Show()",
+	"$owner.Activate()",
+	"try { if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($dialog.SelectedPath) } } finally { $owner.Close() }",
 ].join("; ");
 
 function parseChildProcessErrorCode(error: unknown): string | null {
@@ -35,18 +55,42 @@ function parseChildProcessErrorCode(error: unknown): string | null {
 	return typeof code === "string" ? code : null;
 }
 
-function defaultRunCommand(command: string, args: string[]): ReturnType<typeof spawnSync> {
-	return spawnSync(command, args, {
-		encoding: "utf8",
-		stdio: ["ignore", "pipe", "pipe"],
+// The picker waits on a person, so it must not block the event loop: a synchronous
+// spawn froze every other request (and running agent output) until the dialog closed.
+function defaultRunCommand(command: string, args: string[]): Promise<DirectoryPickerCommandOutput> {
+	return new Promise((resolve) => {
+		let stdout = "";
+		let stderr = "";
+		let settled = false;
+		const finish = (output: DirectoryPickerCommandOutput) => {
+			if (!settled) {
+				settled = true;
+				resolve(output);
+			}
+		};
+		const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: false });
+		child.stdout.setEncoding("utf8");
+		child.stderr.setEncoding("utf8");
+		child.stdout.on("data", (chunk: string) => {
+			stdout += chunk;
+		});
+		child.stderr.on("data", (chunk: string) => {
+			stderr += chunk;
+		});
+		child.on("error", (error) => {
+			finish({ status: null, signal: null, stdout, stderr, error });
+		});
+		child.on("close", (status, signal) => {
+			finish({ status, signal, stdout, stderr, error: undefined });
+		});
 	});
 }
 
-function runDirectoryPickerCommand(
+async function runDirectoryPickerCommand(
 	candidate: DirectoryPickerCommandCandidate,
 	runCommand: RunCommand,
-): DirectoryPickerCommandResult {
-	const result = runCommand(candidate.command, candidate.args);
+): Promise<DirectoryPickerCommandResult> {
+	const result = await runCommand(candidate.command, candidate.args);
 
 	const errorCode = parseChildProcessErrorCode(result.error);
 	if (errorCode === "ENOENT") {
@@ -82,15 +126,15 @@ function runDirectoryPickerCommand(
 	return { kind: "selected", path: selectedPath };
 }
 
-export function pickDirectoryPathFromSystemDialog(
+export async function pickDirectoryPathFromSystemDialog(
 	options: PickDirectoryPathFromSystemDialogOptions = {},
-): string | null {
+): Promise<string | null> {
 	const platform = options.platform ?? process.platform;
 	const cwd = options.cwd ?? process.cwd();
 	const runCommand = options.runCommand ?? defaultRunCommand;
 
 	if (platform === "darwin") {
-		const result = runDirectoryPickerCommand(
+		const result = await runDirectoryPickerCommand(
 			{
 				command: "osascript",
 				args: ["-e", 'POSIX path of (choose folder with prompt "Select a project folder")'],
@@ -119,7 +163,7 @@ export function pickDirectoryPathFromSystemDialog(
 		];
 
 		for (const candidate of candidates) {
-			const result = runDirectoryPickerCommand(candidate, runCommand);
+			const result = await runDirectoryPickerCommand(candidate, runCommand);
 			if (result.kind === "unavailable") {
 				continue;
 			}
@@ -145,7 +189,7 @@ export function pickDirectoryPathFromSystemDialog(
 		];
 
 		for (const candidate of candidates) {
-			const result = runDirectoryPickerCommand(candidate, runCommand);
+			const result = await runDirectoryPickerCommand(candidate, runCommand);
 			if (result.kind === "unavailable") {
 				continue;
 			}

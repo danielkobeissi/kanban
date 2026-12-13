@@ -113,6 +113,33 @@ function escapeWindowsArgument(value: string): string {
 	return escaped;
 }
 
+/**
+ * node-pty on Windows does not apply PATHEXT when looking up a bare command, so `claude`
+ * fails with "File not found" even when `claude.exe` is on PATH. Resolve a bare name to the
+ * full path of its `.exe`/`.com` so direct launches work. Returns the input unchanged when
+ * it has an extension, a directory part, or cannot be found.
+ */
+export function resolveWindowsDirectExecutablePath(binary: string, env: NodeJS.ProcessEnv = process.env): string {
+	const trimmed = binary.trim();
+	if (!trimmed || extname(trimmed) || trimmed.includes("\\") || trimmed.includes("/")) {
+		return binary;
+	}
+	const pathEntries = (getWindowsEnvValue(env, "PATH") ?? "")
+		.split(";")
+		.map((entry) => entry.trim())
+		.filter(Boolean);
+	const pathExtensions = getWindowsPathExtensions(env);
+	for (const pathEntry of pathEntries) {
+		for (const pathExtension of pathExtensions) {
+			const candidate = join(pathEntry, `${trimmed}${pathExtension}`);
+			if (canAccessPath(candidate)) {
+				return WINDOWS_DIRECT_EXTENSIONS.has(pathExtension.toLowerCase()) ? candidate : binary;
+			}
+		}
+	}
+	return binary;
+}
+
 export function resolveWindowsComSpec(env: NodeJS.ProcessEnv = process.env): string {
 	const comSpec = getWindowsEnvValue(env, "ComSpec")?.trim();
 	return comSpec || "cmd.exe";
