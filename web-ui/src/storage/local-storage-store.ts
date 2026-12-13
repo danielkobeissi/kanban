@@ -4,6 +4,7 @@ export enum LocalStorageKey {
 	TaskAutoReviewMode = "kanban.task-auto-review-mode",
 	AgentTipsDismissed = "kanban.agent-tips-dismissed",
 	TaskCreatePrimaryStartAction = "kanban.task-create-primary-start-action",
+	TaskCreateAutoStart = "kanban.task-create-auto-start",
 	BottomTerminalPaneHeight = "kanban.bottom-terminal-pane-height",
 	DetailAgentPanelRatio = "kanban.detail-agent-panel-ratio",
 	DetailTaskCardsPanelRatio = "kanban.detail-task-cards-panel-ratio",

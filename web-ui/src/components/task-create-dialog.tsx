@@ -41,6 +41,12 @@ type TaskCreateStartAction = "start" | "start_and_open";
 
 const DEFAULT_PRIMARY_START_ACTION: TaskCreateStartAction = "start";
 
+type TaskCreateAutoStartSetting = "on" | "off";
+
+function normalizeStoredTaskCreateAutoStart(value: string): TaskCreateAutoStartSetting | null {
+	return value === "on" || value === "off" ? value : null;
+}
+
 function normalizeStoredTaskCreateStartAction(value: string): TaskCreateStartAction | null {
 	if (value === "start" || value === "start_and_open") {
 		return value;
@@ -171,6 +177,14 @@ export function TaskCreateDialog({
 	const startInPlanModeId = useId();
 	const autoReviewEnabledId = useId();
 	const createMoreId = useId();
+	const autoStartId = useId();
+	const [autoStartSetting, setAutoStartSetting] = useRawLocalStorageValue<TaskCreateAutoStartSetting>(
+		LocalStorageKey.TaskCreateAutoStart,
+		"off",
+		normalizeStoredTaskCreateAutoStart,
+	);
+	// When on, plain "Create" (button, Enter, Cmd/Ctrl+Enter) starts the new task right away.
+	const autoStartEnabled = autoStartSetting === "on" && Boolean(onCreateAndStart);
 	const [primaryStartAction, setPrimaryStartAction] = useRawLocalStorageValue<TaskCreateStartAction>(
 		LocalStorageKey.TaskCreatePrimaryStartAction,
 		DEFAULT_PRIMARY_START_ACTION,
@@ -284,11 +298,14 @@ export function TaskCreateDialog({
 	}, [onImagesChange, onPromptChange]);
 
 	const handleCreateSingle = useCallback(() => {
-		const createdTaskId = onCreate({ keepDialogOpen: createMore });
+		const createdTaskId =
+			autoStartEnabled && onCreateAndStart
+				? onCreateAndStart({ keepDialogOpen: createMore })
+				: onCreate({ keepDialogOpen: createMore });
 		if (createMore && createdTaskId) {
 			resetForCreateMore();
 		}
-	}, [createMore, onCreate, resetForCreateMore]);
+	}, [autoStartEnabled, createMore, onCreate, onCreateAndStart, resetForCreateMore]);
 
 	const handleCreateAndStartSingle = useCallback(() => {
 		const createdTaskId = onCreateAndStart?.({ keepDialogOpen: createMore });
@@ -321,11 +338,14 @@ export function TaskCreateDialog({
 		if (validPrompts.length === 0) {
 			return;
 		}
-		const createdTaskIds = onCreateMultiple(validPrompts, { keepDialogOpen: createMore });
+		const createdTaskIds =
+			autoStartEnabled && onCreateAndStartMultiple
+				? onCreateAndStartMultiple(validPrompts, { keepDialogOpen: createMore })
+				: onCreateMultiple(validPrompts, { keepDialogOpen: createMore });
 		if (createMore && createdTaskIds.length > 0) {
 			resetForCreateMore();
 		}
-	}, [createMore, getValidPrompts, onCreateMultiple, resetForCreateMore]);
+	}, [autoStartEnabled, createMore, getValidPrompts, onCreateAndStartMultiple, onCreateMultiple, resetForCreateMore]);
 
 	const handleCreateAndStartAll = useCallback(() => {
 		const validPrompts = getValidPrompts();
@@ -612,6 +632,22 @@ export function TaskCreateDialog({
 					</RadixSwitch.Root>
 					<span>Create more</span>
 				</label>
+				{onCreateAndStart ? (
+					<label
+						htmlFor={autoStartId}
+						className="flex items-center gap-2 text-[12px] text-text-primary cursor-pointer select-none"
+					>
+						<RadixSwitch.Root
+							id={autoStartId}
+							checked={autoStartEnabled}
+							onCheckedChange={(checked) => setAutoStartSetting(checked ? "on" : "off")}
+							className="relative h-5 w-9 rounded-full bg-surface-4 data-[state=checked]:bg-accent cursor-pointer"
+						>
+							<RadixSwitch.Thumb className="block h-4 w-4 rounded-full bg-white shadow-sm transition-transform translate-x-0.5 data-[state=checked]:translate-x-[18px]" />
+						</RadixSwitch.Root>
+						<span>Auto-start</span>
+					</label>
+				) : null}
 				{mode === "single" ? (
 					<>
 						<Button size="sm" onClick={handleCreateSingle} disabled={!prompt.trim() || !branchRef}>
