@@ -51,6 +51,7 @@ import { useShortcutActions } from "@/hooks/use-shortcut-actions";
 import { useStartupOnboarding } from "@/hooks/use-startup-onboarding";
 import { useTaskBranchOptions } from "@/hooks/use-task-branch-options";
 import { useTaskEditor } from "@/hooks/use-task-editor";
+import { useTaskReviewerGate } from "@/hooks/use-task-reviewer-gate";
 import { useTaskSessions } from "@/hooks/use-task-sessions";
 import { useTaskStartActions } from "@/hooks/use-task-start-actions";
 import { useTerminalPanels } from "@/hooks/use-terminal-panels";
@@ -204,6 +205,7 @@ export default function App(): ReactElement {
 	} = useTaskSessions({
 		currentProjectId,
 		setSessions,
+		plannerEnabled: runtimeProjectConfig?.workflowAgents.planner.enabled ?? false,
 	});
 
 	const {
@@ -341,6 +343,7 @@ export default function App(): ReactElement {
 		selectedAgentId: runtimeProjectConfig?.selectedAgentId ?? null,
 		setSelectedTaskId,
 		queueTaskStartAfterEdit,
+		taskDefaults: runtimeProjectConfig?.workflowAgents.taskDefaults ?? null,
 	});
 
 	useEffect(() => {
@@ -392,6 +395,15 @@ export default function App(): ReactElement {
 		fetchTaskWorkspaceInfo,
 		isGitHistoryOpen,
 		refreshWorkspaceState,
+	});
+	const runReviewedAutoReviewGitAction = useTaskReviewerGate({
+		currentProjectId,
+		board,
+		sessions,
+		runtimeProjectConfig,
+		runAutoReviewGitAction,
+		sendTaskSessionInput,
+		sendTaskChatMessage,
 	});
 	const agentCommand = runtimeProjectConfig?.effectiveCommand ?? null;
 	const {
@@ -596,7 +608,7 @@ export default function App(): ReactElement {
 		sendTaskSessionInput,
 		readyForReviewNotificationsEnabled,
 		taskGitActionLoadingByTaskId,
-		runAutoReviewGitAction,
+		runAutoReviewGitAction: runReviewedAutoReviewGitAction,
 	});
 
 	const {

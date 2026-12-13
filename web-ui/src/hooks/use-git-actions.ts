@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { showAppToast } from "@/components/app-toaster";
 import { type UseGitHistoryDataResult, useGitHistoryData } from "@/components/git-history/use-git-history-data";
 import { buildTaskGitActionPrompt, type TaskGitAction } from "@/git-actions/build-task-git-action-prompt";
+import { sendTaskAgentPrompt } from "@/hooks/send-task-agent-prompt";
 import { isNativeClineAgentSelected } from "@/runtime/native-agent";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
 import type { RuntimeConfigResponse, RuntimeGitSyncAction, RuntimeTaskWorkspaceInfoResponse } from "@/runtime/types";
@@ -286,38 +287,15 @@ export function useGitActions({
 							}
 						: null,
 				});
-				if (shouldUseClineChatForTaskGitActions) {
-					const sent = await sendTaskChatMessage(taskId, prompt, { mode: "act" });
-					if (!sent.ok) {
-						showAppToast({
-							intent: "danger",
-							icon: "warning-sign",
-							message: sent.message ?? "Could not send instructions to the task chat session.",
-							timeout: 7000,
-						});
-						return false;
-					}
-					return true;
-				}
-				const typed = await sendTaskSessionInput(taskId, prompt, { appendNewline: false, mode: "paste" });
-				if (!typed.ok) {
+				const sent = await sendTaskAgentPrompt(
+					{ sendTaskSessionInput, sendTaskChatMessage },
+					{ taskId, prompt, useClineChat: shouldUseClineChatForTaskGitActions },
+				);
+				if (!sent.ok) {
 					showAppToast({
 						intent: "danger",
 						icon: "warning-sign",
-						message: typed.message ?? "Could not send instructions to the task session.",
-						timeout: 7000,
-					});
-					return false;
-				}
-				await new Promise<void>((resolve) => {
-					window.setTimeout(resolve, 200);
-				});
-				const submitted = await sendTaskSessionInput(taskId, "\r", { appendNewline: false });
-				if (!submitted.ok) {
-					showAppToast({
-						intent: "danger",
-						icon: "warning-sign",
-						message: submitted.message ?? "Could not submit instructions to the task session.",
+						message: sent.message ?? "Could not send instructions to the task session.",
 						timeout: 7000,
 					});
 					return false;

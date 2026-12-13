@@ -938,6 +938,40 @@ export const runtimeAgentDefinitionSchema = z.object({
 });
 export type RuntimeAgentDefinition = z.infer<typeof runtimeAgentDefinitionSchema>;
 
+// Planner/reviewer stages run a headless, one-shot CLI agent alongside the task's executor agent.
+// Only agents with a reliable non-interactive mode and a model flag are supported here.
+export const runtimeWorkflowStageAgentIdSchema = z.enum(["claude", "codex", "droid"]);
+export type RuntimeWorkflowStageAgentId = z.infer<typeof runtimeWorkflowStageAgentIdSchema>;
+
+export const runtimeWorkflowStageSettingsSchema = z.object({
+	enabled: z.boolean(),
+	agentId: runtimeWorkflowStageAgentIdSchema,
+	/** Model passed to the agent CLI's model flag. Empty means the CLI's own default. */
+	model: z.string(),
+});
+export type RuntimeWorkflowStageSettings = z.infer<typeof runtimeWorkflowStageSettingsSchema>;
+
+export const runtimeWorkflowReviewerSettingsSchema = runtimeWorkflowStageSettingsSchema.extend({
+	/** How many times the reviewer may send the executor back for changes before auto commit/PR pauses. */
+	maxRounds: z.number().int().min(1).max(10),
+});
+export type RuntimeWorkflowReviewerSettings = z.infer<typeof runtimeWorkflowReviewerSettingsSchema>;
+
+// Defaults applied to every new task, whether created in the UI or by an agent through the CLI,
+// unless the task sets its own value.
+export const runtimeTaskDefaultsSettingsSchema = z.object({
+	autoReviewEnabled: z.boolean(),
+	autoReviewMode: runtimeTaskAutoReviewModeEnum,
+});
+export type RuntimeTaskDefaultsSettings = z.infer<typeof runtimeTaskDefaultsSettingsSchema>;
+
+export const runtimeWorkflowAgentsSettingsSchema = z.object({
+	planner: runtimeWorkflowStageSettingsSchema,
+	reviewer: runtimeWorkflowReviewerSettingsSchema,
+	taskDefaults: runtimeTaskDefaultsSettingsSchema.optional(),
+});
+export type RuntimeWorkflowAgentsSettings = z.infer<typeof runtimeWorkflowAgentsSettingsSchema>;
+
 export const runtimeConfigResponseSchema = z.object({
 	selectedAgentId: runtimeAgentIdSchema,
 	selectedShortcutLabel: z.string().nullable(),
@@ -956,6 +990,7 @@ export const runtimeConfigResponseSchema = z.object({
 	openPrPromptTemplate: z.string(),
 	commitPromptTemplateDefault: z.string(),
 	openPrPromptTemplateDefault: z.string(),
+	workflowAgents: runtimeWorkflowAgentsSettingsSchema,
 });
 export type RuntimeConfigResponse = z.infer<typeof runtimeConfigResponseSchema>;
 
@@ -968,6 +1003,7 @@ export const runtimeConfigSaveRequestSchema = z.object({
 	clinePassForOpenWeightModelsEnabled: z.boolean().optional(),
 	commitPromptTemplate: z.string().optional(),
 	openPrPromptTemplate: z.string().optional(),
+	workflowAgents: runtimeWorkflowAgentsSettingsSchema.optional(),
 });
 export type RuntimeConfigSaveRequest = z.infer<typeof runtimeConfigSaveRequestSchema>;
 
@@ -994,6 +1030,25 @@ export const runtimeTaskSessionStartResponseSchema = z.object({
 	error: z.string().optional(),
 });
 export type RuntimeTaskSessionStartResponse = z.infer<typeof runtimeTaskSessionStartResponseSchema>;
+
+export const runtimeTaskReviewRequestSchema = z.object({
+	taskId: z.string(),
+	baseRef: z.string(),
+	/** The task card prompt, so the reviewer can judge the change against what was asked. */
+	taskPrompt: z.string(),
+});
+export type RuntimeTaskReviewRequest = z.infer<typeof runtimeTaskReviewRequestSchema>;
+
+export const runtimeTaskReviewVerdictSchema = z.enum(["approve", "changes_requested"]);
+export type RuntimeTaskReviewVerdict = z.infer<typeof runtimeTaskReviewVerdictSchema>;
+
+export const runtimeTaskReviewResponseSchema = z.object({
+	ok: z.boolean(),
+	verdict: runtimeTaskReviewVerdictSchema.nullable(),
+	feedback: z.string(),
+	error: z.string().optional(),
+});
+export type RuntimeTaskReviewResponse = z.infer<typeof runtimeTaskReviewResponseSchema>;
 
 export const runtimeTaskSessionStopRequestSchema = z.object({
 	taskId: z.string(),

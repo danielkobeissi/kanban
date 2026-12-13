@@ -41,6 +41,7 @@ import {
 	parseTaskChatMessagesRequest,
 	parseTaskChatReloadRequest,
 	parseTaskChatSendRequest,
+	parseTaskReviewRequest,
 	parseTaskSessionInputRequest,
 	parseTaskSessionStartRequest,
 	parseTaskSessionStopRequest,
@@ -50,6 +51,7 @@ import { resolveTaskTitle } from "../core/task-title.js";
 import { openInBrowser } from "../server/browser";
 import { buildRuntimeConfigResponse, resolveAgentCommand } from "../terminal/agent-registry";
 import type { TerminalSessionManager } from "../terminal/session-manager";
+import { planTask, reviewTask } from "../workflow/task-workflow-service";
 import { resolveTaskCwd } from "../workspace/task-worktree";
 import { captureTaskTurnCheckpoint } from "../workspace/turn-checkpoints";
 import type { RuntimeTrpcContext, RuntimeTrpcWorkspaceScope } from "./app-router";
@@ -188,6 +190,29 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 						});
 				const shouldCaptureTurnCheckpoint = !body.resumeFromTrash && !isHomeAgentSessionId(body.taskId);
 
+				// Planner stage: a separate read-only agent researches the task and writes a plan
+				// that is handed to the executor as part of its kickoff prompt.
+				const plannerSettings = scopedRuntimeConfig.workflowAgents.planner;
+				let executorPrompt = body.prompt;
+				if (plannerSettings.enabled && !body.resumeFromTrash && !isHomeAgentSessionId(body.taskId)) {
+					try {
+						executorPrompt = await planTask({
+							workspaceId: workspaceScope.workspaceId,
+							taskId: body.taskId,
+							cwd: taskCwd,
+							taskPrompt: body.prompt,
+							settings: plannerSettings,
+						});
+					} catch (error) {
+						const message = error instanceof Error ? error.message : String(error);
+						return {
+							ok: false,
+							summary: null,
+							error: `Planner failed: ${message}`,
+						};
+					}
+				}
+
 				// Per-task config source-of-truth precedence:
 				//
 				// agentId resolution (which agent runtime to use):
@@ -238,7 +263,7 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 					const summary = await clineTaskSessionService.startTaskSession({
 						taskId: body.taskId,
 						cwd: taskCwd,
-						prompt: body.prompt,
+						prompt: executorPrompt,
 						taskTitle: resolvedClineTitle.length > 0 ? resolvedClineTitle : undefined,
 						images: body.images,
 						resumeFromTrash: body.resumeFromTrash,
@@ -291,7 +316,7 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 					args: resolved.args,
 					autonomousModeEnabled: scopedRuntimeConfig.agentAutonomousModeEnabled,
 					cwd: taskCwd,
-					prompt: body.prompt,
+					prompt: executorPrompt,
 					images: body.images,
 					startInPlanMode: body.startInPlanMode,
 					resumeFromTrash: body.resumeFromTrash,
@@ -325,6 +350,33 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 					summary: null,
 					error: message,
 				};
+			}
+		},
+		reviewTask: async (workspaceScope, input) => {
+			try {
+				const body = parseTaskReviewRequest(input);
+				const scopedRuntimeConfig = await deps.loadScopedRuntimeConfig(workspaceScope);
+				const reviewerSettings = scopedRuntimeConfig.workflowAgents.reviewer;
+				if (!reviewerSettings.enabled) {
+					return { ok: false, verdict: null, feedback: "", error: "The reviewer agent is not enabled." };
+				}
+				const taskCwd = await resolveTaskCwd({
+					cwd: workspaceScope.workspacePath,
+					taskId: body.taskId,
+					baseRef: body.baseRef,
+					ensure: false,
+				});
+				return await reviewTask({
+					workspaceId: workspaceScope.workspaceId,
+					taskId: body.taskId,
+					cwd: taskCwd,
+					baseRef: body.baseRef,
+					taskPrompt: body.taskPrompt,
+					settings: reviewerSettings,
+				});
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				return { ok: false, verdict: null, feedback: "", error: message };
 			}
 		},
 		stopTaskSession: async (workspaceScope, input) => {

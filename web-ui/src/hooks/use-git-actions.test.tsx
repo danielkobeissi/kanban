@@ -114,6 +114,10 @@ function createRuntimeConfig(selectedAgentId: RuntimeConfigResponse["selectedAge
 		openPrPromptTemplate: "pr",
 		commitPromptTemplateDefault: "commit",
 		openPrPromptTemplateDefault: "pr",
+		workflowAgents: {
+			planner: { enabled: false, agentId: "claude", model: "" },
+			reviewer: { enabled: false, agentId: "claude", model: "", maxRounds: 2 },
+		},
 	};
 }
 

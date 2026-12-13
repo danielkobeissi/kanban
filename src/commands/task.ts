@@ -487,6 +487,13 @@ async function createTask(input: {
 	const workspaceRepoPath = await resolveWorkspaceRepoPath(input.projectPath, input.cwd);
 	const workspaceId = await ensureRuntimeWorkspace(workspaceRepoPath);
 	const runtimeClient = createRuntimeTrpcClient(workspaceId);
+	// Tasks an agent creates follow the user's task defaults unless the agent set the flags itself.
+	const taskDefaults =
+		input.autoReviewEnabled === undefined || input.autoReviewMode === undefined
+			? (await runtimeClient.runtime.getConfig.query()).workflowAgents.taskDefaults
+			: undefined;
+	const autoReviewEnabled = input.autoReviewEnabled ?? taskDefaults?.autoReviewEnabled;
+	const autoReviewMode = input.autoReviewMode ?? taskDefaults?.autoReviewMode;
 	const created = await updateRuntimeWorkspaceState(runtimeClient, workspaceRepoPath, (state) => {
 		const resolvedBaseRef = (input.baseRef ?? "").trim() || resolveTaskBaseRef(state);
 		if (!resolvedBaseRef) {
@@ -499,8 +506,8 @@ async function createTask(input: {
 				title: input.title,
 				prompt: input.prompt,
 				startInPlanMode: input.startInPlanMode,
-				autoReviewEnabled: input.autoReviewEnabled,
-				autoReviewMode: input.autoReviewMode,
+				autoReviewEnabled,
+				autoReviewMode,
 				agentId: input.agentId,
 				clineSettings: input.clineSettings,
 				baseRef: resolvedBaseRef,

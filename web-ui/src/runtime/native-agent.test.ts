@@ -60,6 +60,10 @@ function createRuntimeConfigResponse(
 		openPrPromptTemplate: "",
 		commitPromptTemplateDefault: "",
 		openPrPromptTemplateDefault: "",
+		workflowAgents: {
+			planner: { enabled: false, agentId: "claude", model: "" },
+			reviewer: { enabled: false, agentId: "claude", model: "", maxRounds: 2 },
+		},
 	};
 	return {
 		...nextConfig,

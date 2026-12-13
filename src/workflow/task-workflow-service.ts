@@ -1,0 +1,73 @@
+// Orchestrates the planner and reviewer stages around a task's executor agent.
+//
+//   start task ──► planner (read-only, one shot) ──► executor gets task + plan
+//   executor done ──► reviewer (read-only, one shot) ──► approve: commit/PR as usual
+//                                                    └─► changes: feedback goes back to the executor
+//
+// The browser drives the review loop (it already owns auto commit/PR), and calls
+// runTaskReview; the planner runs inside task session start.
+import type {
+	RuntimeTaskReviewResponse,
+	RuntimeWorkflowReviewerSettings,
+	RuntimeWorkflowStageSettings,
+} from "../core/api-contract";
+import { runStageAgent } from "./run-stage-agent";
+import { collectTaskReviewDiff } from "./task-review-diff";
+import { clearTaskPlan, readTaskPlan, writeTaskPlan } from "./task-workflow-artifacts";
+import {
+	buildExecutorPromptWithPlan,
+	buildPlannerPrompt,
+	buildReviewerPrompt,
+	parseReviewerOutput,
+} from "./workflow-prompts";
+
+export interface PlanTaskInput {
+	workspaceId: string;
+	taskId: string;
+	cwd: string;
+	taskPrompt: string;
+	settings: RuntimeWorkflowStageSettings;
+}
+
+/**
+ * Runs the planner and returns the prompt the executor should start with.
+ * A task with an empty prompt (for example one resumed without new instructions) is left as is.
+ */
+export async function planTask(input: PlanTaskInput): Promise<string> {
+	if (!input.taskPrompt.trim()) {
+		return input.taskPrompt;
+	}
+	await clearTaskPlan(input.workspaceId, input.taskId);
+	const plan = await runStageAgent({
+		agentId: input.settings.agentId,
+		model: input.settings.model,
+		cwd: input.cwd,
+		prompt: buildPlannerPrompt(input.taskPrompt),
+	});
+	await writeTaskPlan(input.workspaceId, input.taskId, plan);
+	return buildExecutorPromptWithPlan(input.taskPrompt, plan);
+}
+
+export interface ReviewTaskInput {
+	workspaceId: string;
+	taskId: string;
+	cwd: string;
+	baseRef: string;
+	taskPrompt: string;
+	settings: RuntimeWorkflowReviewerSettings;
+}
+
+export async function reviewTask(input: ReviewTaskInput): Promise<RuntimeTaskReviewResponse> {
+	const [diff, plan] = await Promise.all([
+		collectTaskReviewDiff(input.cwd, input.baseRef),
+		readTaskPlan(input.workspaceId, input.taskId),
+	]);
+	const output = await runStageAgent({
+		agentId: input.settings.agentId,
+		model: input.settings.model,
+		cwd: input.cwd,
+		prompt: buildReviewerPrompt({ taskPrompt: input.taskPrompt, baseRef: input.baseRef, diff, plan }),
+	});
+	const parsed = parseReviewerOutput(output);
+	return { ok: true, verdict: parsed.verdict, feedback: parsed.feedback };
+}

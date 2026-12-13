@@ -5,7 +5,12 @@ import { readFile, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { getRuntimeAgentCatalogEntry, isRuntimeAgentLaunchSupported } from "../core/agent-catalog";
-import type { RuntimeAgentId, RuntimeProjectShortcut } from "../core/api-contract";
+import {
+	type RuntimeAgentId,
+	type RuntimeProjectShortcut,
+	type RuntimeWorkflowAgentsSettings,
+	runtimeWorkflowStageAgentIdSchema,
+} from "../core/api-contract";
 import { type LockRequest, lockedFileSystem } from "../fs/locked-file-system";
 import { detectInstalledCommands } from "../terminal/agent-registry";
 import { areRuntimeProjectShortcutsEqual } from "./shortcut-utils";
@@ -18,6 +23,7 @@ interface RuntimeGlobalConfigFileShape {
 	clinePassForOpenWeightModelsEnabled?: boolean;
 	commitPromptTemplate?: string;
 	openPrPromptTemplate?: string;
+	workflowAgents?: unknown;
 }
 
 interface RuntimeProjectConfigFileShape {
@@ -37,6 +43,7 @@ export interface RuntimeConfigState {
 	openPrPromptTemplate: string;
 	commitPromptTemplateDefault: string;
 	openPrPromptTemplateDefault: string;
+	workflowAgents: RuntimeWorkflowAgentsSettings;
 }
 
 export interface RuntimeConfigUpdateInput {
@@ -48,6 +55,7 @@ export interface RuntimeConfigUpdateInput {
 	shortcuts?: RuntimeProjectShortcut[];
 	commitPromptTemplate?: string;
 	openPrPromptTemplate?: string;
+	workflowAgents?: RuntimeWorkflowAgentsSettings;
 }
 
 const RUNTIME_HOME_PARENT_DIR = ".cline";
@@ -105,6 +113,68 @@ Steps:
    - Base branch
    - Head branch
    - Any follow-up needed`;
+
+export const DEFAULT_WORKFLOW_AGENTS_SETTINGS: RuntimeWorkflowAgentsSettings = {
+	planner: { enabled: false, agentId: "claude", model: "" },
+	reviewer: { enabled: false, agentId: "claude", model: "", maxRounds: 2 },
+	taskDefaults: { autoReviewEnabled: false, autoReviewMode: "commit" },
+};
+const MIN_REVIEWER_MAX_ROUNDS = 1;
+const MAX_REVIEWER_MAX_ROUNDS = 10;
+
+function readRecord(value: unknown): Record<string, unknown> | null {
+	return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+function normalizeWorkflowStage(
+	value: unknown,
+	fallback: RuntimeWorkflowAgentsSettings["planner"],
+): RuntimeWorkflowAgentsSettings["planner"] {
+	const record = readRecord(value);
+	if (!record) {
+		return { ...fallback };
+	}
+	const parsedAgentId = runtimeWorkflowStageAgentIdSchema.safeParse(record.agentId);
+	return {
+		enabled: typeof record.enabled === "boolean" ? record.enabled : fallback.enabled,
+		agentId: parsedAgentId.success ? parsedAgentId.data : fallback.agentId,
+		model: typeof record.model === "string" ? record.model.trim() : fallback.model,
+	};
+}
+
+export function normalizeWorkflowAgentsSettings(value: unknown): RuntimeWorkflowAgentsSettings {
+	const record = readRecord(value);
+	const defaults = DEFAULT_WORKFLOW_AGENTS_SETTINGS;
+	const reviewerRecord = readRecord(record?.reviewer);
+	const rawMaxRounds = reviewerRecord?.maxRounds;
+	const maxRounds =
+		typeof rawMaxRounds === "number" && Number.isFinite(rawMaxRounds)
+			? Math.min(MAX_REVIEWER_MAX_ROUNDS, Math.max(MIN_REVIEWER_MAX_ROUNDS, Math.round(rawMaxRounds)))
+			: defaults.reviewer.maxRounds;
+	const taskDefaultsRecord = readRecord(record?.taskDefaults);
+	const fallbackTaskDefaults = defaults.taskDefaults ?? { autoReviewEnabled: false, autoReviewMode: "commit" };
+	return {
+		planner: normalizeWorkflowStage(record?.planner, defaults.planner),
+		reviewer: { ...normalizeWorkflowStage(reviewerRecord, defaults.reviewer), maxRounds },
+		taskDefaults: {
+			autoReviewEnabled:
+				typeof taskDefaultsRecord?.autoReviewEnabled === "boolean"
+					? taskDefaultsRecord.autoReviewEnabled
+					: fallbackTaskDefaults.autoReviewEnabled,
+			autoReviewMode:
+				taskDefaultsRecord?.autoReviewMode === "pr" || taskDefaultsRecord?.autoReviewMode === "commit"
+					? taskDefaultsRecord.autoReviewMode
+					: fallbackTaskDefaults.autoReviewMode,
+		},
+	};
+}
+
+function areWorkflowAgentsSettingsEqual(
+	left: RuntimeWorkflowAgentsSettings,
+	right: RuntimeWorkflowAgentsSettings,
+): boolean {
+	return JSON.stringify(left) === JSON.stringify(right);
+}
 
 export function pickBestInstalledAgentIdFromDetected(detectedCommands: readonly string[]): RuntimeAgentId | null {
 	const detected = new Set(detectedCommands);
@@ -301,6 +371,7 @@ function toRuntimeConfigState({
 		),
 		commitPromptTemplateDefault: DEFAULT_COMMIT_PROMPT_TEMPLATE,
 		openPrPromptTemplateDefault: DEFAULT_OPEN_PR_PROMPT_TEMPLATE,
+		workflowAgents: normalizeWorkflowAgentsSettings(globalConfig?.workflowAgents),
 	};
 }
 
@@ -323,6 +394,7 @@ async function writeRuntimeGlobalConfigFile(
 		clinePassForOpenWeightModelsEnabled?: boolean;
 		commitPromptTemplate?: string;
 		openPrPromptTemplate?: string;
+		workflowAgents?: RuntimeWorkflowAgentsSettings;
 	},
 ): Promise<void> {
 	const existing = await readRuntimeConfigFile<RuntimeGlobalConfigFileShape>(configPath);
@@ -397,6 +469,16 @@ async function writeRuntimeGlobalConfigFile(
 	}
 	if (hasOwnKey(existing, "openPrPromptTemplate") || openPrPromptTemplate !== DEFAULT_OPEN_PR_PROMPT_TEMPLATE) {
 		payload.openPrPromptTemplate = openPrPromptTemplate;
+	}
+	const workflowAgents =
+		config.workflowAgents === undefined
+			? normalizeWorkflowAgentsSettings(existing?.workflowAgents)
+			: normalizeWorkflowAgentsSettings(config.workflowAgents);
+	if (
+		hasOwnKey(existing, "workflowAgents") ||
+		!areWorkflowAgentsSettingsEqual(workflowAgents, DEFAULT_WORKFLOW_AGENTS_SETTINGS)
+	) {
+		payload.workflowAgents = workflowAgents;
 	}
 
 	await lockedFileSystem.writeJsonFileAtomic(configPath, payload, {
@@ -481,6 +563,7 @@ function createRuntimeConfigStateFromValues(input: {
 	shortcuts: RuntimeProjectShortcut[];
 	commitPromptTemplate: string;
 	openPrPromptTemplate: string;
+	workflowAgents: RuntimeWorkflowAgentsSettings;
 }): RuntimeConfigState {
 	return {
 		globalConfigPath: input.globalConfigPath,
@@ -504,6 +587,7 @@ function createRuntimeConfigStateFromValues(input: {
 		openPrPromptTemplate: normalizePromptTemplate(input.openPrPromptTemplate, DEFAULT_OPEN_PR_PROMPT_TEMPLATE),
 		commitPromptTemplateDefault: DEFAULT_COMMIT_PROMPT_TEMPLATE,
 		openPrPromptTemplateDefault: DEFAULT_OPEN_PR_PROMPT_TEMPLATE,
+		workflowAgents: normalizeWorkflowAgentsSettings(input.workflowAgents),
 	};
 }
 
@@ -519,6 +603,7 @@ export function toGlobalRuntimeConfigState(current: RuntimeConfigState): Runtime
 		shortcuts: [],
 		commitPromptTemplate: current.commitPromptTemplate,
 		openPrPromptTemplate: current.openPrPromptTemplate,
+		workflowAgents: current.workflowAgents,
 	});
 }
 
@@ -566,6 +651,7 @@ export async function saveRuntimeConfig(
 		shortcuts: RuntimeProjectShortcut[];
 		commitPromptTemplate: string;
 		openPrPromptTemplate: string;
+		workflowAgents?: RuntimeWorkflowAgentsSettings;
 	},
 ): Promise<RuntimeConfigState> {
 	const { globalConfigPath, projectConfigPath } = resolveRuntimeConfigPaths(cwd);
@@ -578,6 +664,7 @@ export async function saveRuntimeConfig(
 			clinePassForOpenWeightModelsEnabled: config.clinePassForOpenWeightModelsEnabled,
 			commitPromptTemplate: config.commitPromptTemplate,
 			openPrPromptTemplate: config.openPrPromptTemplate,
+			workflowAgents: config.workflowAgents,
 		});
 		await writeRuntimeProjectConfigFile(projectConfigPath, { shortcuts: config.shortcuts });
 		return createRuntimeConfigStateFromValues({
@@ -591,6 +678,7 @@ export async function saveRuntimeConfig(
 			shortcuts: config.shortcuts,
 			commitPromptTemplate: config.commitPromptTemplate,
 			openPrPromptTemplate: config.openPrPromptTemplate,
+			workflowAgents: config.workflowAgents ?? DEFAULT_WORKFLOW_AGENTS_SETTINGS,
 		});
 	});
 }
@@ -614,6 +702,7 @@ export async function updateRuntimeConfig(cwd: string, updates: RuntimeConfigUpd
 			shortcuts: projectConfigPath ? (updates.shortcuts ?? current.shortcuts) : current.shortcuts,
 			commitPromptTemplate: updates.commitPromptTemplate ?? current.commitPromptTemplate,
 			openPrPromptTemplate: updates.openPrPromptTemplate ?? current.openPrPromptTemplate,
+			workflowAgents: updates.workflowAgents ?? current.workflowAgents,
 		};
 
 		const hasChanges =
@@ -624,6 +713,7 @@ export async function updateRuntimeConfig(cwd: string, updates: RuntimeConfigUpd
 			nextConfig.clinePassForOpenWeightModelsEnabled !== current.clinePassForOpenWeightModelsEnabled ||
 			nextConfig.commitPromptTemplate !== current.commitPromptTemplate ||
 			nextConfig.openPrPromptTemplate !== current.openPrPromptTemplate ||
+			!areWorkflowAgentsSettingsEqual(nextConfig.workflowAgents, current.workflowAgents) ||
 			!areRuntimeProjectShortcutsEqual(nextConfig.shortcuts, current.shortcuts);
 
 		if (!hasChanges) {
@@ -638,6 +728,7 @@ export async function updateRuntimeConfig(cwd: string, updates: RuntimeConfigUpd
 			clinePassForOpenWeightModelsEnabled: nextConfig.clinePassForOpenWeightModelsEnabled,
 			commitPromptTemplate: nextConfig.commitPromptTemplate,
 			openPrPromptTemplate: nextConfig.openPrPromptTemplate,
+			workflowAgents: nextConfig.workflowAgents,
 		});
 		await writeRuntimeProjectConfigFile(projectConfigPath, {
 			shortcuts: nextConfig.shortcuts,
@@ -653,6 +744,7 @@ export async function updateRuntimeConfig(cwd: string, updates: RuntimeConfigUpd
 			shortcuts: nextConfig.shortcuts,
 			commitPromptTemplate: nextConfig.commitPromptTemplate,
 			openPrPromptTemplate: nextConfig.openPrPromptTemplate,
+			workflowAgents: nextConfig.workflowAgents,
 		});
 	});
 }
@@ -684,6 +776,7 @@ export async function updateGlobalRuntimeConfig(
 				shortcuts: current.shortcuts,
 				commitPromptTemplate: updates.commitPromptTemplate ?? current.commitPromptTemplate,
 				openPrPromptTemplate: updates.openPrPromptTemplate ?? current.openPrPromptTemplate,
+				workflowAgents: updates.workflowAgents ?? current.workflowAgents,
 			};
 
 			const hasChanges =
@@ -693,7 +786,8 @@ export async function updateGlobalRuntimeConfig(
 				nextConfig.readyForReviewNotificationsEnabled !== current.readyForReviewNotificationsEnabled ||
 				nextConfig.clinePassForOpenWeightModelsEnabled !== current.clinePassForOpenWeightModelsEnabled ||
 				nextConfig.commitPromptTemplate !== current.commitPromptTemplate ||
-				nextConfig.openPrPromptTemplate !== current.openPrPromptTemplate;
+				nextConfig.openPrPromptTemplate !== current.openPrPromptTemplate ||
+				!areWorkflowAgentsSettingsEqual(nextConfig.workflowAgents, current.workflowAgents);
 
 			if (!hasChanges) {
 				return current;
@@ -707,6 +801,7 @@ export async function updateGlobalRuntimeConfig(
 				clinePassForOpenWeightModelsEnabled: nextConfig.clinePassForOpenWeightModelsEnabled,
 				commitPromptTemplate: nextConfig.commitPromptTemplate,
 				openPrPromptTemplate: nextConfig.openPrPromptTemplate,
+				workflowAgents: nextConfig.workflowAgents,
 			});
 
 			return createRuntimeConfigStateFromValues({
@@ -720,6 +815,7 @@ export async function updateGlobalRuntimeConfig(
 				shortcuts: nextConfig.shortcuts,
 				commitPromptTemplate: nextConfig.commitPromptTemplate,
 				openPrPromptTemplate: nextConfig.openPrPromptTemplate,
+				workflowAgents: nextConfig.workflowAgents,
 			});
 		},
 	);

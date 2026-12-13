@@ -31,6 +31,7 @@ import type {
 	RuntimeProjectShortcut,
 	RuntimeRunUpdateResponse,
 	RuntimeUpdateStatusResponse,
+	RuntimeWorkflowAgentsSettings,
 } from "@/runtime/types";
 
 export async function fetchRuntimeConfig(workspaceId: string | null): Promise<RuntimeConfigResponse> {
@@ -49,6 +50,7 @@ export async function saveRuntimeConfig(
 		clinePassForOpenWeightModelsEnabled?: boolean;
 		commitPromptTemplate?: string;
 		openPrPromptTemplate?: string;
+		workflowAgents?: RuntimeWorkflowAgentsSettings;
 	},
 ): Promise<RuntimeConfigResponse> {
 	const trpcClient = getRuntimeTrpcClient(workspaceId);

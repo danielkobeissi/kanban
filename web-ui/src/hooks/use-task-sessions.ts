@@ -4,7 +4,7 @@
 import type { Dispatch, SetStateAction } from "react";
 import { useCallback } from "react";
 
-import { notifyError } from "@/components/app-toaster";
+import { notifyError, showAppToast } from "@/components/app-toaster";
 import { selectNewestTaskSessionSummary } from "@/hooks/home-sidebar-agent-panel-session-summary";
 import { type ClineChatActionResult, useClineChatRuntimeActions } from "@/hooks/use-cline-chat-runtime-actions";
 import { estimateTaskSessionGeometry } from "@/runtime/task-session-geometry";
@@ -26,6 +26,8 @@ import type { BoardCard } from "@/types";
 interface UseTaskSessionsInput {
 	currentProjectId: string | null;
 	setSessions: Dispatch<SetStateAction<Record<string, RuntimeTaskSessionSummary>>>;
+	/** When on, task start first runs the planner agent, which can take minutes. */
+	plannerEnabled?: boolean;
 }
 
 interface EnsureTaskWorkspaceResult {
@@ -70,7 +72,11 @@ export interface UseTaskSessionsResult {
 	fetchTaskWorkspaceInfo: (task: BoardCard) => Promise<RuntimeTaskWorkspaceInfoResponse | null>;
 }
 
-export function useTaskSessions({ currentProjectId, setSessions }: UseTaskSessionsInput): UseTaskSessionsResult {
+export function useTaskSessions({
+	currentProjectId,
+	setSessions,
+	plannerEnabled = false,
+}: UseTaskSessionsInput): UseTaskSessionsResult {
 	/*
 		This merge needs to stay monotonic.
 
@@ -151,6 +157,13 @@ export function useTaskSessions({ currentProjectId, setSessions }: UseTaskSessio
 			}
 			try {
 				const kickoffPrompt = options?.resumeFromTrash ? "" : task.prompt.trim();
+				if (plannerEnabled && kickoffPrompt) {
+					showAppToast({
+						intent: "none",
+						message: `Planner is writing a plan for "${task.title}". The task agent starts when it is done.`,
+						timeout: 8000,
+					});
+				}
 				const trpcClient = getRuntimeTrpcClient(currentProjectId);
 				const geometry =
 					getTerminalGeometry(task.id) ?? estimateTaskSessionGeometry(window.innerWidth, window.innerHeight);
@@ -183,7 +196,7 @@ export function useTaskSessions({ currentProjectId, setSessions }: UseTaskSessio
 				return { ok: false, message };
 			}
 		},
-		[currentProjectId, upsertSession],
+		[currentProjectId, plannerEnabled, upsertSession],
 	);
 
 	const stopTaskSession = useCallback(

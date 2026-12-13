@@ -115,6 +115,10 @@ function createRuntimeConfig(overrides: Partial<RuntimeConfigResponse> = {}): Ru
 		openPrPromptTemplate: "pr",
 		commitPromptTemplateDefault: "commit",
 		openPrPromptTemplateDefault: "pr",
+		workflowAgents: {
+			planner: { enabled: false, agentId: "claude", model: "" },
+			reviewer: { enabled: false, agentId: "claude", model: "", maxRounds: 2 },
+		},
 		...overrides,
 	};
 }

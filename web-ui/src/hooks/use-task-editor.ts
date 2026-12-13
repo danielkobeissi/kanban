@@ -8,7 +8,7 @@ import {
 	TASK_AUTO_REVIEW_MODE_STORAGE_KEY,
 	TASK_START_IN_PLAN_MODE_STORAGE_KEY,
 } from "@/hooks/app-utils";
-import type { RuntimeAgentId, RuntimeTaskClineSettings } from "@/runtime/types";
+import type { RuntimeAgentId, RuntimeTaskClineSettings, RuntimeTaskDefaultsSettings } from "@/runtime/types";
 import { addTaskToColumnWithResult, findCardSelection, updateTask, updateTaskTitle } from "@/state/board-state";
 import { toTelemetrySelectedAgentId, trackTaskCreated } from "@/telemetry/events";
 import type { BoardCard, BoardData, TaskAutoReviewMode, TaskImage } from "@/types";
@@ -24,6 +24,8 @@ interface UseTaskEditorInput {
 	selectedAgentId: RuntimeAgentId | null;
 	setSelectedTaskId: Dispatch<SetStateAction<string | null>>;
 	queueTaskStartAfterEdit?: (taskId: string) => void;
+	/** Global defaults for new tasks; applied each time the create dialog opens. */
+	taskDefaults?: RuntimeTaskDefaultsSettings | null;
 }
 
 interface OpenEditTaskOptions {
@@ -92,6 +94,7 @@ export function useTaskEditor({
 	selectedAgentId,
 	setSelectedTaskId,
 	queueTaskStartAfterEdit,
+	taskDefaults,
 }: UseTaskEditorInput): UseTaskEditorResult {
 	const [isInlineTaskCreateOpen, setIsInlineTaskCreateOpen] = useState(false);
 	const [newTaskPrompt, setNewTaskPrompt] = useState("");
@@ -209,8 +212,12 @@ export function useTaskEditor({
 
 		setNewTaskAgentId(undefined);
 		setNewTaskClineSettings(undefined);
+		if (taskDefaults) {
+			setNewTaskAutoReviewEnabled(taskDefaults.autoReviewEnabled);
+			setNewTaskAutoReviewMode(taskDefaults.autoReviewMode);
+		}
 		setIsInlineTaskCreateOpen(true);
-	}, []);
+	}, [setNewTaskAutoReviewEnabled, setNewTaskAutoReviewMode, taskDefaults]);
 
 	const handleCancelCreateTask = useCallback(() => {
 		setIsInlineTaskCreateOpen(false);

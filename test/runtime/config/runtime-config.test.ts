@@ -4,8 +4,10 @@ import { delimiter, join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
+	DEFAULT_WORKFLOW_AGENTS_SETTINGS,
 	loadGlobalRuntimeConfig,
 	loadRuntimeConfig,
+	normalizeWorkflowAgentsSettings,
 	pickBestInstalledAgentIdFromDetected,
 	saveRuntimeConfig,
 	updateRuntimeConfig,
@@ -473,5 +475,35 @@ describe.sequential("runtime-config auto agent selection", () => {
 			cleanupProject();
 			cleanupHome();
 		}
+	});
+});
+
+describe("runtime-config workflow agents", () => {
+	it("defaults to both stages off when nothing is stored", () => {
+		expect(normalizeWorkflowAgentsSettings(undefined)).toEqual(DEFAULT_WORKFLOW_AGENTS_SETTINGS);
+	});
+
+	it("keeps valid stored values and repairs invalid ones", () => {
+		expect(
+			normalizeWorkflowAgentsSettings({
+				planner: { enabled: true, agentId: "codex", model: "  gpt-5.5 " },
+				reviewer: { enabled: true, agentId: "kiro", model: 42, maxRounds: 99 },
+			}),
+		).toEqual({
+			planner: { enabled: true, agentId: "codex", model: "gpt-5.5" },
+			reviewer: { enabled: true, agentId: "claude", model: "", maxRounds: 10 },
+			taskDefaults: { autoReviewEnabled: false, autoReviewMode: "commit" },
+		});
+	});
+
+	it("keeps stored task defaults and repairs an invalid auto-review mode", () => {
+		expect(
+			normalizeWorkflowAgentsSettings({ taskDefaults: { autoReviewEnabled: true, autoReviewMode: "pr" } })
+				.taskDefaults,
+		).toEqual({ autoReviewEnabled: true, autoReviewMode: "pr" });
+		expect(
+			normalizeWorkflowAgentsSettings({ taskDefaults: { autoReviewEnabled: true, autoReviewMode: "merge" } })
+				.taskDefaults,
+		).toEqual({ autoReviewEnabled: true, autoReviewMode: "commit" });
 	});
 });

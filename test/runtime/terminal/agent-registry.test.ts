@@ -8,7 +8,7 @@ vi.mock("../../../src/terminal/command-discovery.js", () => ({
 	isBinaryAvailableOnPath: commandDiscoveryMocks.isBinaryAvailableOnPath,
 }));
 
-import type { RuntimeConfigState } from "../../../src/config/runtime-config";
+import { DEFAULT_WORKFLOW_AGENTS_SETTINGS, type RuntimeConfigState } from "../../../src/config/runtime-config";
 import {
 	buildRuntimeConfigResponse,
 	detectInstalledCommands,
@@ -29,6 +29,7 @@ function createRuntimeConfigState(overrides: Partial<RuntimeConfigState> = {}): 
 		openPrPromptTemplate: "pr",
 		commitPromptTemplateDefault: "commit",
 		openPrPromptTemplateDefault: "pr",
+		workflowAgents: DEFAULT_WORKFLOW_AGENTS_SETTINGS,
 		...overrides,
 	};
 }

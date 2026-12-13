@@ -23,6 +23,7 @@ import {
 	type RuntimeTaskChatMessagesRequest,
 	type RuntimeTaskChatReloadRequest,
 	type RuntimeTaskChatSendRequest,
+	type RuntimeTaskReviewRequest,
 	type RuntimeTaskSessionInputRequest,
 	type RuntimeTaskSessionStartRequest,
 	type RuntimeTaskSessionStopRequest,
@@ -55,6 +56,7 @@ import {
 	runtimeTaskChatMessagesRequestSchema,
 	runtimeTaskChatReloadRequestSchema,
 	runtimeTaskChatSendRequestSchema,
+	runtimeTaskReviewRequestSchema,
 	runtimeTaskSessionInputRequestSchema,
 	runtimeTaskSessionStartRequestSchema,
 	runtimeTaskSessionStopRequestSchema,
@@ -227,6 +229,23 @@ export function parseTaskSessionStartRequest(value: unknown): RuntimeTaskSession
 	const baseRef = parsed.baseRef.trim();
 	if (!baseRef) {
 		throw new Error("Task session baseRef cannot be empty.");
+	}
+	return {
+		...parsed,
+		taskId,
+		baseRef,
+	};
+}
+
+export function parseTaskReviewRequest(value: unknown): RuntimeTaskReviewRequest {
+	const parsed = parseWithSchema(runtimeTaskReviewRequestSchema, value);
+	const taskId = parsed.taskId.trim();
+	if (!taskId) {
+		throw new Error("Task review taskId cannot be empty.");
+	}
+	const baseRef = parsed.baseRef.trim();
+	if (!baseRef) {
+		throw new Error("Task review baseRef cannot be empty.");
 	}
 	return {
 		...parsed,

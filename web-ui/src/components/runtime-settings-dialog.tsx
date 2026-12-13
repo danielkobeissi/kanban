@@ -21,6 +21,7 @@ import {
 	Plus,
 	Settings,
 	SlidersHorizontal,
+	Workflow,
 	X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -33,6 +34,7 @@ import {
 	type RuntimeShortcutIconOption,
 	type RuntimeShortcutPickerIconId,
 } from "@/components/shared/runtime-shortcut-icons";
+import { WorkflowAgentsSettingsSection } from "@/components/shared/workflow-agents-settings-section";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { Dialog, DialogFooter, DialogHeader } from "@/components/ui/dialog";
@@ -48,6 +50,7 @@ import type {
 	RuntimeClineMcpServerAuthStatus,
 	RuntimeConfigResponse,
 	RuntimeProjectShortcut,
+	RuntimeWorkflowAgentsSettings,
 } from "@/runtime/types";
 import { useRuntimeConfig } from "@/runtime/use-runtime-config";
 import {
@@ -94,7 +97,14 @@ export type RuntimeSettingsSection = "shortcuts";
 
 const SETTINGS_AGENT_ORDER: readonly RuntimeAgentId[] = ["cline", "claude", "codex", "droid", "kiro"];
 
-type SettingsNavId = "general" | "cline" | "git-prompts" | "notifications" | "appearance" | "project";
+type SettingsNavId =
+	| "general"
+	| "cline"
+	| "workflow-agents"
+	| "git-prompts"
+	| "notifications"
+	| "appearance"
+	| "project";
 
 const SETTINGS_NAV_ITEMS: ReadonlyArray<{
 	id: SettingsNavId;
@@ -104,6 +114,7 @@ const SETTINGS_NAV_ITEMS: ReadonlyArray<{
 }> = [
 	{ id: "general", label: "General", icon: <SlidersHorizontal size={16} /> },
 	{ id: "cline", label: "Cline", icon: <Bot size={16} />, clineOnly: true },
+	{ id: "workflow-agents", label: "Planner & Reviewer", icon: <Workflow size={16} /> },
 	{ id: "git-prompts", label: "Git Prompts", icon: <GitCommit size={16} /> },
 	{ id: "notifications", label: "Notifications", icon: <Bell size={16} /> },
 	{ id: "appearance", label: "Appearance", icon: <Palette size={16} /> },
@@ -376,6 +387,7 @@ export function RuntimeSettingsDialog({
 	const [shortcuts, setShortcuts] = useState<RuntimeProjectShortcut[]>([]);
 	const [commitPromptTemplate, setCommitPromptTemplate] = useState("");
 	const [openPrPromptTemplate, setOpenPrPromptTemplate] = useState("");
+	const [workflowAgents, setWorkflowAgents] = useState<RuntimeWorkflowAgentsSettings | null>(null);
 	const [selectedPromptVariant, setSelectedPromptVariant] = useState<TaskGitAction>("commit");
 	const [copiedVariableToken, setCopiedVariableToken] = useState<string | null>(null);
 	const [saveError, setSaveError] = useState<string | null>(null);
@@ -447,6 +459,11 @@ export function RuntimeSettingsDialog({
 	const initialShortcuts = config?.shortcuts ?? [];
 	const initialCommitPromptTemplate = config?.commitPromptTemplate ?? "";
 	const initialOpenPrPromptTemplate = config?.openPrPromptTemplate ?? "";
+	const initialWorkflowAgents = config?.workflowAgents ?? null;
+	const installedAgentIds = useMemo(
+		() => new Set((config?.agents ?? []).filter((agent) => agent.installed).map((agent) => agent.id)),
+		[config?.agents],
+	);
 	const clineSettings = useRuntimeSettingsClineController({
 		open,
 		workspaceId,
@@ -487,6 +504,9 @@ export function RuntimeSettingsDialog({
 		if (!areRuntimeProjectShortcutsEqual(shortcuts, initialShortcuts)) {
 			return true;
 		}
+		if (JSON.stringify(workflowAgents) !== JSON.stringify(initialWorkflowAgents)) {
+			return true;
+		}
 		if (
 			normalizeTemplateForComparison(commitPromptTemplate) !==
 			normalizeTemplateForComparison(initialCommitPromptTemplate)
@@ -513,10 +533,12 @@ export function RuntimeSettingsDialog({
 		initialSelectedAgentId,
 		initialShortcuts,
 		initialThemeId,
+		initialWorkflowAgents,
 		openPrPromptTemplate,
 		readyForReviewNotificationsEnabled,
 		selectedAgentId,
 		shortcuts,
+		workflowAgents,
 	]);
 
 	useEffect(() => {
@@ -530,8 +552,10 @@ export function RuntimeSettingsDialog({
 		setShortcuts(config?.shortcuts ?? []);
 		setCommitPromptTemplate(config?.commitPromptTemplate ?? "");
 		setOpenPrPromptTemplate(config?.openPrPromptTemplate ?? "");
+		setWorkflowAgents(config?.workflowAgents ?? null);
 		setSaveError(null);
 	}, [
+		config?.workflowAgents,
 		config?.agentAutonomousModeEnabled,
 		config?.clinePassForOpenWeightModelsEnabled,
 		config?.commitPromptTemplate,
@@ -714,6 +738,7 @@ export function RuntimeSettingsDialog({
 			shortcuts,
 			commitPromptTemplate,
 			openPrPromptTemplate,
+			...(workflowAgents ? { workflowAgents } : {}),
 		});
 		if (!saved) {
 			setSaveError("Could not save runtime settings. Check runtime logs and try again.");
@@ -874,6 +899,23 @@ export function RuntimeSettingsDialog({
 								</p>
 							</div>
 						</>
+					) : null}
+
+					{/* ---- Planner & Reviewer ---- */}
+					<div data-settings-section="workflow-agents" />
+					<div className="sticky top-0 -mx-5 px-5 pt-4 pb-2 bg-surface-1 z-10">
+						<h2 className="flex items-center gap-2 text-base font-semibold text-text-primary m-0">
+							<Workflow size={16} className="text-text-secondary" />
+							Planner &amp; Reviewer
+						</h2>
+					</div>
+					{workflowAgents ? (
+						<WorkflowAgentsSettingsSection
+							value={workflowAgents}
+							installedAgentIds={installedAgentIds}
+							disabled={controlsDisabled}
+							onChange={setWorkflowAgents}
+						/>
 					) : null}
 
 					{/* ---- Git Prompts ---- */}
