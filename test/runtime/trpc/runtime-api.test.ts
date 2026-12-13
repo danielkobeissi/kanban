@@ -234,6 +234,10 @@ function createClineTaskSessionServiceMock() {
 		onMessage: vi.fn<(...args: unknown[]) => () => void>(() => () => {}),
 		stopTaskSession: vi.fn<(...args: unknown[]) => Promise<RuntimeTaskSessionSummary | null>>(async () => null),
 		discardTaskSessionForRestart: vi.fn<(...args: unknown[]) => Promise<void>>(async () => {}),
+		canContinueTaskSession: vi.fn<(...args: unknown[]) => boolean>(() => true),
+		getPersistedTaskSessionLaunchInfo: vi.fn<
+			(...args: unknown[]) => Promise<{ cwd: string; providerId: string | null; modelId: string | null } | null>
+		>(async () => null),
 		abortTaskSession: vi.fn<(...args: unknown[]) => Promise<RuntimeTaskSessionSummary | null>>(async () => null),
 		cancelTaskTurn: vi.fn<(...args: unknown[]) => Promise<RuntimeTaskSessionSummary | null>>(async () => null),
 		sendTaskSessionInput: vi.fn<(...args: unknown[]) => Promise<RuntimeTaskSessionSummary | null>>(async () => null),
@@ -1407,6 +1411,49 @@ describe("createRuntimeApi startTaskSession", () => {
 		expect(stopResponse.ok).toBe(true);
 		expect(clineTaskSessionService.stopTaskSession).toHaveBeenCalledWith("task-1");
 		expect(terminalManager.stopTaskSession).not.toHaveBeenCalled();
+	});
+
+	it("resumes a persisted cline task session when Kanban restarted since its agent last ran", async () => {
+		const summary = createSummary({ agentId: "cline", pid: null });
+		const terminalManager = {
+			writeInput: vi.fn(),
+		};
+		const clineTaskSessionService = createClineTaskSessionServiceMock();
+		clineTaskSessionService.canContinueTaskSession.mockReturnValue(false);
+		clineTaskSessionService.getPersistedTaskSessionLaunchInfo.mockResolvedValue({
+			cwd: "/tmp/worktree-8cc17",
+			providerId: "anthropic",
+			modelId: "claude-sonnet-4-6",
+		});
+		clineTaskSessionService.startTaskSession.mockResolvedValue(summary);
+		setSelectedProviderSettings({ provider: "anthropic", model: "claude-sonnet-4-6", apiKey: "test-key" });
+
+		const api = createTestRuntimeApi({
+			getActiveWorkspaceId: vi.fn(() => "workspace-1"),
+			loadScopedRuntimeConfig: vi.fn(async () => createRuntimeConfigState()),
+			setActiveRuntimeConfig: vi.fn(),
+			getScopedTerminalManager: vi.fn(async () => terminalManager as never),
+			getScopedClineTaskSessionService: vi.fn(async () => clineTaskSessionService as never),
+			resolveInteractiveShellCommand: vi.fn(),
+			runCommand: vi.fn(),
+		});
+
+		const response = await api.sendTaskChatMessage(
+			{ workspaceId: "workspace-1", workspacePath: "/tmp/repo" },
+			{ taskId: "8cc17", text: "Commit your changes" },
+		);
+
+		expect(response.error).toBeUndefined();
+		expect(response.ok).toBe(true);
+		expect(clineTaskSessionService.sendTaskSessionInput).not.toHaveBeenCalled();
+		expect(clineTaskSessionService.startTaskSession).toHaveBeenCalledWith(
+			expect.objectContaining({
+				taskId: "8cc17",
+				cwd: "/tmp/worktree-8cc17",
+				prompt: "Commit your changes",
+				resumeFromPersistence: true,
+			}),
+		);
 	});
 
 	it("returns cline chat messages and sends chat message through cline service", async () => {

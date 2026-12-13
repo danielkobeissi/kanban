@@ -669,6 +669,35 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 					};
 				}
 				const requestedMode = body.mode;
+				if (!isHomeAgentSessionId(body.taskId) && !clineTaskSessionService.canContinueTaskSession(body.taskId)) {
+					// Kanban restarted since this task's agent last ran, so the runtime no longer has the
+					// session's launch config. Resume the persisted conversation with this message instead.
+					const launchInfo = await clineTaskSessionService.getPersistedTaskSessionLaunchInfo(body.taskId);
+					if (launchInfo) {
+						const clineLaunchConfig = await clineProviderService.resolveLaunchConfig({
+							providerIdOverride: launchInfo.providerId ?? undefined,
+							modelIdOverride: launchInfo.modelId ?? undefined,
+						});
+						const resumedSummary = await clineTaskSessionService.startTaskSession({
+							taskId: body.taskId,
+							cwd: launchInfo.cwd,
+							prompt: body.text,
+							images: body.images,
+							resumeFromPersistence: true,
+							providerId: clineLaunchConfig.providerId,
+							modelId: clineLaunchConfig.modelId,
+							mode: requestedMode,
+							apiKey: clineLaunchConfig.apiKey,
+							baseUrl: clineLaunchConfig.baseUrl,
+							reasoningEffort: clineLaunchConfig.reasoningEffort,
+						});
+						return {
+							ok: true,
+							summary: resumedSummary,
+							message: clineTaskSessionService.listMessages(body.taskId).at(-1) ?? null,
+						};
+					}
+				}
 				let summary = await clineTaskSessionService.sendTaskSessionInput(
 					body.taskId,
 					body.text,

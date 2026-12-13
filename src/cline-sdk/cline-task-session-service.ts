@@ -82,6 +82,8 @@ export interface ClineTaskSessionService {
 	startTaskSession(request: StartClineTaskSessionRequest): Promise<RuntimeTaskSessionSummary>;
 	stopTaskSession(taskId: string): Promise<RuntimeTaskSessionSummary | null>;
 	discardTaskSessionForRestart(taskId: string): Promise<void>;
+	canContinueTaskSession(taskId: string): boolean;
+	getPersistedTaskSessionLaunchInfo(taskId: string): Promise<PersistedClineTaskSessionLaunchInfo | null>;
 	abortTaskSession(taskId: string): Promise<RuntimeTaskSessionSummary | null>;
 	cancelTaskTurn(taskId: string): Promise<RuntimeTaskSessionSummary | null>;
 	sendTaskSessionInput(
@@ -160,6 +162,13 @@ function buildClineStartPrompt(prompt: string, startInPlanMode?: boolean): strin
 		trimmedPrompt ? `\n\nTask:\n${trimmedPrompt}` : " Ask the user what they want planned if the task is unclear.",
 	].join(" ");
 }
+/** Where and with which model a persisted SDK session last ran, for resuming it after a Kanban restart. */
+export interface PersistedClineTaskSessionLaunchInfo {
+	cwd: string;
+	providerId: string | null;
+	modelId: string | null;
+}
+
 export class InMemoryClineTaskSessionService implements ClineTaskSessionService {
 	private readonly pendingTurnCancelTaskIds = new Set<string>();
 	private readonly restartingTaskIds = new Set<string>();
@@ -460,6 +469,31 @@ export class InMemoryClineTaskSessionService implements ClineTaskSessionService 
 		})();
 
 		return cloneSummary(entry.summary);
+	}
+
+	/**
+	 * Whether a follow-up message can reach the task's SDK session: either the session is
+	 * live, or this runtime still has the config it was started with. Both are lost when
+	 * Kanban restarts, even though the conversation is still persisted on disk.
+	 */
+	canContinueTaskSession(taskId: string): boolean {
+		return Boolean(this.sessionRuntime.getTaskSessionId(taskId)) || this.sessionRuntime.canRestartTaskSession(taskId);
+	}
+
+	async getPersistedTaskSessionLaunchInfo(taskId: string): Promise<PersistedClineTaskSessionLaunchInfo | null> {
+		const snapshot = await this.sessionRuntime.readPersistedTaskSession(taskId).catch(() => null);
+		if (!snapshot) {
+			return null;
+		}
+		const cwd = (snapshot.record.cwd || snapshot.record.workspaceRoot || "").trim();
+		if (!cwd) {
+			return null;
+		}
+		return {
+			cwd,
+			providerId: snapshot.record.provider?.trim() || null,
+			modelId: snapshot.record.model?.trim() || null,
+		};
 	}
 
 	/**
