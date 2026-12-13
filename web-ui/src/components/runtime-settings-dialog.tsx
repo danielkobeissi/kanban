@@ -9,6 +9,7 @@ import { getRuntimeAgentCatalogEntry, getRuntimeLaunchSupportedAgentCatalog } fr
 import { areRuntimeProjectShortcutsEqual } from "@runtime-shortcuts";
 import {
 	Bell,
+	BookCheck,
 	Bot,
 	Check,
 	ChevronDown,
@@ -23,6 +24,7 @@ import {
 	SlidersHorizontal,
 	Workflow,
 	X,
+	Zap,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AccountOrganizationSection } from "@/components/shared/account-organization-section";
@@ -34,6 +36,7 @@ import {
 	type RuntimeShortcutIconOption,
 	type RuntimeShortcutPickerIconId,
 } from "@/components/shared/runtime-shortcut-icons";
+import { TaskStateHooksSettingsSection } from "@/components/shared/task-state-hooks-settings-section";
 import { WorkflowAgentsSettingsSection } from "@/components/shared/workflow-agents-settings-section";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
@@ -101,10 +104,12 @@ type SettingsNavId =
 	| "general"
 	| "cline"
 	| "workflow-agents"
+	| "task-state-hooks"
 	| "git-prompts"
 	| "notifications"
 	| "appearance"
-	| "project";
+	| "project"
+	| "project-rules";
 
 const SETTINGS_NAV_ITEMS: ReadonlyArray<{
 	id: SettingsNavId;
@@ -115,10 +120,12 @@ const SETTINGS_NAV_ITEMS: ReadonlyArray<{
 	{ id: "general", label: "General", icon: <SlidersHorizontal size={16} /> },
 	{ id: "cline", label: "Cline", icon: <Bot size={16} />, clineOnly: true },
 	{ id: "workflow-agents", label: "Planner & Reviewer", icon: <Workflow size={16} /> },
+	{ id: "task-state-hooks", label: "Task state hooks", icon: <Zap size={16} /> },
 	{ id: "git-prompts", label: "Git Prompts", icon: <GitCommit size={16} /> },
 	{ id: "notifications", label: "Notifications", icon: <Bell size={16} /> },
 	{ id: "appearance", label: "Appearance", icon: <Palette size={16} /> },
 	{ id: "project", label: "Project", icon: <FolderOpen size={16} /> },
+	{ id: "project-rules", label: "Project rules", icon: <BookCheck size={16} /> },
 ];
 
 function getShortcutIconOption(icon: string | undefined): RuntimeShortcutIconOption {
@@ -930,6 +937,22 @@ export function RuntimeSettingsDialog({
 						/>
 					) : null}
 
+					{/* ---- Task state hooks ---- */}
+					<div data-settings-section="task-state-hooks" />
+					<div className="sticky top-0 -mx-5 px-5 pt-4 pb-2 bg-surface-1 z-10">
+						<h2 className="flex items-center gap-2 text-base font-semibold text-text-primary m-0">
+							<Zap size={16} className="text-text-secondary" />
+							Task state hooks
+						</h2>
+					</div>
+					{workflowAgents ? (
+						<TaskStateHooksSettingsSection
+							hooks={workflowAgents.stateHooks ?? []}
+							disabled={controlsDisabled}
+							onChange={(stateHooks) => setWorkflowAgents({ ...workflowAgents, stateHooks })}
+						/>
+					) : null}
+
 					{/* ---- Git Prompts ---- */}
 					<div data-settings-section="git-prompts" />
 					<div className="sticky top-0 -mx-5 px-5 pt-4 pb-2 bg-surface-1 z-10">
@@ -1150,6 +1173,7 @@ export function RuntimeSettingsDialog({
 							: "<project>/.cline/kanban/config.json"}
 						{config?.projectConfigPath ? <ExternalLink size={12} className="inline ml-1.5 align-middle" /> : null}
 					</p>
+					<div data-settings-section="project-rules" />
 					<div className="rounded-lg border border-border bg-surface-0 px-4 py-3 mb-4">
 						<h6 className="text-[12px] font-semibold uppercase tracking-wider text-text-secondary m-0 mb-2">
 							Project rules
