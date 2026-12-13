@@ -992,7 +992,14 @@ export function createClineProviderService(options: ClineProviderServiceOptions 
 				providerModels = [
 					...providerModels,
 					...toClinePassProviderModels().filter((model) => !existingModelIds.has(model.id)),
-				].sort((left, right) => left.name.localeCompare(right.name));
+				];
+				// The Cline Pass models always make this list non-empty, so the configured-model fallback
+				// below never runs for Cline. Keep the selected model listed when the catalog lacks it.
+				const configuredClineModel = getSdkProviderSettings(normalizedProviderId)?.model?.trim() ?? "";
+				if (configuredClineModel.length > 0 && !providerModels.some((model) => model.id === configuredClineModel)) {
+					providerModels.push({ id: configuredClineModel, name: configuredClineModel });
+				}
+				providerModels.sort((left, right) => left.name.localeCompare(right.name));
 			}
 			if (normalizedProviderId === "litellm") {
 				const liteLlmModels = await fetchLiteLlmBaseUrlModels(getSdkProviderSettings(normalizedProviderId));

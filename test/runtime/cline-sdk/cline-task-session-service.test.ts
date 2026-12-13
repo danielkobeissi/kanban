@@ -1002,8 +1002,11 @@ describe("InMemoryClineTaskSessionService", () => {
 		);
 		expect(runtime.startTaskSessionMock).toHaveBeenCalledWith(
 			expect.objectContaining({
+				// Shell quoting differs by platform: single quotes on POSIX, double quotes on Windows.
 				systemPrompt: expect.stringContaining(
-					"'/usr/local/bin/node' '/Users/example/repo/dist/cli.js' task create",
+					process.platform === "win32"
+						? '"/usr/local/bin/node" "/Users/example/repo/dist/cli.js" task create'
+						: "'/usr/local/bin/node' '/Users/example/repo/dist/cli.js' task create",
 				),
 			}),
 		);

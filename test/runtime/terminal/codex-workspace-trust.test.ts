@@ -10,11 +10,14 @@ import {
 } from "../../../src/terminal/codex-workspace-trust";
 
 const originalHome = process.env.HOME;
+// os.homedir() reads USERPROFILE on Windows, so redirect it too or the tests touch the real home.
+const originalUserProfile = process.env.USERPROFILE;
 let tempHome: string | null = null;
 
 function setupTempHome(): string {
 	tempHome = mkdtempSync(join(tmpdir(), "kanban-codex-workspace-trust-"));
 	process.env.HOME = tempHome;
+	process.env.USERPROFILE = tempHome;
 	return tempHome;
 }
 
@@ -23,6 +26,11 @@ afterEach(() => {
 		delete process.env.HOME;
 	} else {
 		process.env.HOME = originalHome;
+	}
+	if (originalUserProfile === undefined) {
+		delete process.env.USERPROFILE;
+	} else {
+		process.env.USERPROFILE = originalUserProfile;
 	}
 	if (tempHome) {
 		rmSync(tempHome, { recursive: true, force: true });

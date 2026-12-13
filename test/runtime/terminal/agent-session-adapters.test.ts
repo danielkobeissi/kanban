@@ -6,7 +6,18 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { prepareAgentLaunch } from "../../../src/terminal/agent-session-adapters";
 
+// Codex keys hook trust by a platform-specific pseudo path; TOML escapes its backslashes on Windows.
+const CODEX_SESSION_FLAGS_CONFIG_KEY =
+	process.platform === "win32" ? String.raw`C:\\<session-flags>\\config.toml` : "/<session-flags>/config.toml";
+// Shell quoting differs by platform: single quotes on POSIX, double quotes on Windows.
+const EXPECTED_KANBAN_COMMAND_PREFIX =
+	process.platform === "win32"
+		? '"/usr/local/bin/node" "/Users/example/repo/dist/cli.js"'
+		: "'/usr/local/bin/node' '/Users/example/repo/dist/cli.js'";
+
 const originalHome = process.env.HOME;
+// os.homedir() reads USERPROFILE on Windows, so redirect it too or the tests touch the real home.
+const originalUserProfile = process.env.USERPROFILE;
 const originalAppData = process.env.APPDATA;
 const originalLocalAppData = process.env.LOCALAPPDATA;
 let tempHome: string | null = null;
@@ -17,6 +28,7 @@ const originalExecPath = process.execPath;
 function setupTempHome(): string {
 	tempHome = mkdtempSync(join(tmpdir(), "kanban-agent-adapters-"));
 	process.env.HOME = tempHome;
+	process.env.USERPROFILE = tempHome;
 	return tempHome;
 }
 
@@ -57,6 +69,11 @@ afterEach(() => {
 		delete process.env.HOME;
 	} else {
 		process.env.HOME = originalHome;
+	}
+	if (originalUserProfile === undefined) {
+		delete process.env.USERPROFILE;
+	} else {
+		process.env.USERPROFILE = originalUserProfile;
 	}
 	if (tempHome) {
 		rmSync(tempHome, { recursive: true, force: true });
@@ -106,11 +123,11 @@ describe("prepareAgentLaunch hook strategies", () => {
 		expect(getCodexConfigOverrideValues(launch.args, "features.codex_hooks")).toEqual([]);
 		const hookTrustState = getCodexConfigOverrideValues(launch.args, "hooks.state");
 		expect(hookTrustState).toHaveLength(1);
-		expect(hookTrustState[0]).toContain('"/<session-flags>/config.toml:user_prompt_submit:0:0"');
-		expect(hookTrustState[0]).toContain('"/<session-flags>/config.toml:stop:0:0"');
-		expect(hookTrustState[0]).toContain('"/<session-flags>/config.toml:permission_request:0:0"');
-		expect(hookTrustState[0]).toContain('"/<session-flags>/config.toml:pre_tool_use:0:0"');
-		expect(hookTrustState[0]).toContain('"/<session-flags>/config.toml:post_tool_use:0:0"');
+		expect(hookTrustState[0]).toContain(`"${CODEX_SESSION_FLAGS_CONFIG_KEY}:user_prompt_submit:0:0"`);
+		expect(hookTrustState[0]).toContain(`"${CODEX_SESSION_FLAGS_CONFIG_KEY}:stop:0:0"`);
+		expect(hookTrustState[0]).toContain(`"${CODEX_SESSION_FLAGS_CONFIG_KEY}:permission_request:0:0"`);
+		expect(hookTrustState[0]).toContain(`"${CODEX_SESSION_FLAGS_CONFIG_KEY}:pre_tool_use:0:0"`);
+		expect(hookTrustState[0]).toContain(`"${CODEX_SESSION_FLAGS_CONFIG_KEY}:post_tool_use:0:0"`);
 		expect(hookTrustState[0]).toContain('trusted_hash="sha256:');
 		expect(launchCommand).toContain("timeout=5");
 		expect(launchCommand).not.toContain("codex-wrapper");
@@ -135,9 +152,7 @@ describe("prepareAgentLaunch hook strategies", () => {
 		const appendPromptIndex = launch.args.indexOf("--append-system-prompt");
 		expect(appendPromptIndex).toBeGreaterThanOrEqual(0);
 		expect(launch.args[appendPromptIndex + 1]).toContain("Kanban sidebar agent");
-		expect(launch.args[appendPromptIndex + 1]).toContain(
-			"'/usr/local/bin/node' '/Users/example/repo/dist/cli.js' task create",
-		);
+		expect(launch.args[appendPromptIndex + 1]).toContain(`${EXPECTED_KANBAN_COMMAND_PREFIX} task create`);
 	});
 
 	it("appends Kanban sidebar instructions for home Codex sessions", async () => {
@@ -155,7 +170,8 @@ describe("prepareAgentLaunch hook strategies", () => {
 		const developerInstructions = getCodexConfigOverrideValues(launch.args, "developer_instructions");
 		expect(developerInstructions).toHaveLength(1);
 		expect(developerInstructions[0]).toContain("Kanban sidebar agent");
-		expect(developerInstructions[0]).toContain("'/usr/local/bin/node' '/Users/example/repo/dist/cli.js' task create");
+		// The override value is a quoted string literal, so decode it before matching the command prefix.
+		expect(JSON.parse(developerInstructions[0] ?? '""')).toContain(`${EXPECTED_KANBAN_COMMAND_PREFIX} task create`);
 		expect(getCodexConfigOverrideValues(launch.args, "check_for_update_on_startup")).toEqual(["false"]);
 	});
 
