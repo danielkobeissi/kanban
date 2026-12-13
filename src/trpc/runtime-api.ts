@@ -47,6 +47,7 @@ import {
 	parseTaskSessionStopRequest,
 } from "../core/api-validation";
 import { isHomeAgentSessionId } from "../core/home-agent-session";
+import { buildTaskRestartPrompt } from "../core/task-session-staleness";
 import { resolveTaskTitle } from "../core/task-title.js";
 import { openInBrowser } from "../server/browser";
 import { buildRuntimeConfigResponse, resolveAgentCommand } from "../terminal/agent-registry";
@@ -189,19 +190,22 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 							baseRef: body.baseRef,
 						});
 				const shouldCaptureTurnCheckpoint = !body.resumeFromTrash && !isHomeAgentSessionId(body.taskId);
+				const isRestart = body.restart === true && !body.resumeFromTrash && !isHomeAgentSessionId(body.taskId);
+				const kickoffPrompt = isRestart ? buildTaskRestartPrompt(body.prompt) : body.prompt;
 
 				// Planner stage: a separate read-only agent researches the task and writes a plan
 				// that is handed to the executor as part of its kickoff prompt.
 				const plannerSettings = scopedRuntimeConfig.workflowAgents.planner;
-				let executorPrompt = body.prompt;
+				let executorPrompt = kickoffPrompt;
 				if (plannerSettings.enabled && !body.resumeFromTrash && !isHomeAgentSessionId(body.taskId)) {
 					try {
 						executorPrompt = await planTask({
 							workspaceId: workspaceScope.workspaceId,
 							taskId: body.taskId,
 							cwd: taskCwd,
-							taskPrompt: body.prompt,
+							taskPrompt: kickoffPrompt,
 							settings: plannerSettings,
+							reuseExistingPlan: isRestart,
 						});
 					} catch (error) {
 						const message = error instanceof Error ? error.message : String(error);
@@ -227,6 +231,13 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 				//   if the user changes the model on the card, the next session launch
 				//   (including trash-restore) uses the updated values.
 				const terminalManager = await deps.getScopedTerminalManager(workspaceScope);
+				if (isRestart) {
+					// Drop the stuck or stopped session without reporting it as exited or interrupted,
+					// so the card stays in progress while the new agent starts.
+					const clineTaskSessionService = await deps.getScopedClineTaskSessionService(workspaceScope);
+					await clineTaskSessionService.discardTaskSessionForRestart(body.taskId);
+					terminalManager.discardTaskSessionForRestart(body.taskId);
+				}
 				const previousTerminalAgentId = body.resumeFromTrash
 					? (terminalManager.getSummary(body.taskId)?.agentId ?? null)
 					: null;

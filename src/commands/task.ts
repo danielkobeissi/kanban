@@ -23,6 +23,7 @@ import {
 	trashTaskAndGetReadyLinkedTaskIds,
 	updateTask,
 } from "../core/task-board-mutations";
+import { describeTaskSessionStaleReason, getInProgressTaskStaleReason } from "../core/task-session-staleness";
 import { resolveProjectInputPath } from "../projects/project-path";
 import { loadWorkspaceContext, mutateWorkspaceState } from "../state/workspace-state";
 import type { RuntimeAppRouter } from "../trpc/app-router";
@@ -343,6 +344,10 @@ function formatTaskRecord(
 	columnId: RuntimeBoardColumnId,
 ): JsonRecord {
 	const session = state.sessions[task.id] ?? null;
+	const staleReason =
+		columnId === "in_progress"
+			? getInProgressTaskStaleReason({ summary: session, cardUpdatedAt: task.updatedAt, now: Date.now() })
+			: null;
 	return {
 		id: task.id,
 		prompt: task.prompt,
@@ -367,6 +372,9 @@ function formatTaskRecord(
 					exitCode: session.exitCode,
 				}
 			: null,
+		...(staleReason
+			? { stale: { reason: staleReason, description: describeTaskSessionStaleReason(staleReason) } }
+			: {}),
 	};
 }
 
@@ -674,6 +682,66 @@ async function unlinkTasks(input: { cwd: string; dependencyId: string; projectPa
 		ok: true,
 		workspacePath: workspaceRepoPath,
 		removedDependency,
+	};
+}
+
+async function restartTask(input: { cwd: string; taskId: string; projectPath?: string }): Promise<JsonRecord> {
+	const workspaceRepoPath = await resolveWorkspaceRepoPath(input.projectPath, input.cwd);
+	const workspaceId = await ensureRuntimeWorkspace(workspaceRepoPath);
+	const runtimeClient = createRuntimeTrpcClient(workspaceId);
+	const runtimeState = await runtimeClient.workspace.getState.query();
+	const columnId = getTaskColumnId(runtimeState.board, input.taskId);
+	if (!columnId) {
+		throw new Error(`Task "${input.taskId}" was not found in workspace ${workspaceRepoPath}.`);
+	}
+	if (columnId !== "in_progress") {
+		throw new Error(`Task "${input.taskId}" is in "${columnId}". Only in_progress tasks can be restarted.`);
+	}
+	const task = findTaskRecord(runtimeState, input.taskId)?.task;
+	if (!task) {
+		throw new Error(`Task "${input.taskId}" could not be resolved.`);
+	}
+	const previousSession = runtimeState.sessions[task.id] ?? null;
+	const staleReason = getInProgressTaskStaleReason({
+		summary: previousSession,
+		cardUpdatedAt: task.updatedAt,
+		now: Date.now(),
+	});
+
+	const ensured = await runtimeClient.workspace.ensureWorktree.mutate({
+		taskId: task.id,
+		baseRef: task.baseRef,
+	});
+	if (!ensured.ok) {
+		throw new Error(ensured.error ?? "Could not ensure task worktree.");
+	}
+	const started = await runtimeClient.runtime.startTaskSession.mutate({
+		taskId: task.id,
+		prompt: task.prompt,
+		taskTitle: task.title,
+		startInPlanMode: task.startInPlanMode,
+		baseRef: task.baseRef,
+		agentId: task.agentId,
+		clineSettings: task.clineSettings,
+		restart: true,
+	});
+	if (!started.ok || !started.summary) {
+		throw new Error(started.error ?? "Could not restart task session.");
+	}
+
+	return {
+		ok: true,
+		message: staleReason
+			? `Restarted task "${task.id}" because ${describeTaskSessionStaleReason(staleReason)}.`
+			: `Restarted task "${task.id}".`,
+		task: {
+			id: task.id,
+			prompt: task.prompt,
+			column: "in_progress",
+			workspacePath: workspaceRepoPath,
+		},
+		previousSession: previousSession ? { state: previousSession.state, agentId: previousSession.agentId } : null,
+		session: { state: started.summary.state, agentId: started.summary.agentId },
 	};
 }
 
@@ -1331,6 +1399,24 @@ export function registerTaskCommand(program: Command): void {
 					await unlinkTasks({
 						cwd: process.cwd(),
 						dependencyId: options.dependencyId,
+						projectPath: options.projectPath,
+					}),
+			);
+		});
+
+	task
+		.command("restart")
+		.description(
+			"Restart an in_progress task's agent with a fresh session in the same worktree (for stuck or stopped tasks).",
+		)
+		.requiredOption("--task-id <id>", "Task ID.")
+		.option("--project-path <path>", "Workspace path. Defaults to current directory workspace.")
+		.action(async (options: { taskId: string; projectPath?: string }) => {
+			await runTaskCommand(
+				async () =>
+					await restartTask({
+						cwd: process.cwd(),
+						taskId: options.taskId,
 						projectPath: options.projectPath,
 					}),
 			);

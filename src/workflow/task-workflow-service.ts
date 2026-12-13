@@ -27,6 +27,8 @@ export interface PlanTaskInput {
 	cwd: string;
 	taskPrompt: string;
 	settings: RuntimeWorkflowStageSettings;
+	/** Use the plan already written for this task instead of planning again (task restarts). */
+	reuseExistingPlan?: boolean;
 }
 
 /**
@@ -36,6 +38,12 @@ export interface PlanTaskInput {
 export async function planTask(input: PlanTaskInput): Promise<string> {
 	if (!input.taskPrompt.trim()) {
 		return input.taskPrompt;
+	}
+	if (input.reuseExistingPlan) {
+		const existingPlan = await readTaskPlan(input.workspaceId, input.taskId);
+		if (existingPlan) {
+			return buildExecutorPromptWithPlan(input.taskPrompt, existingPlan);
+		}
 	}
 	await clearTaskPlan(input.workspaceId, input.taskId);
 	const plan = await runStageAgent({

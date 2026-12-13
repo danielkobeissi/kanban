@@ -1,8 +1,9 @@
 import { Draggable } from "@hello-pangea/dnd";
 import { getRuntimeAgentCatalogEntry } from "@runtime-agent-catalog";
 import { formatClineToolCallLabel } from "@runtime-cline-tool-call-display";
+import { describeTaskSessionStaleReason } from "@runtime-task-session-staleness";
 import { buildTaskWorktreeDisplayPath } from "@runtime-task-worktree-path";
-import { AlertCircle, AlertTriangle, Bot, GitBranch, Pencil, Play, RotateCcw, Trash2 } from "lucide-react";
+import { AlertCircle, AlertTriangle, Bot, GitBranch, Pencil, Play, RotateCcw, RotateCw, Trash2 } from "lucide-react";
 import type { KeyboardEvent, MouseEvent } from "react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -11,6 +12,7 @@ import {
 	formatClineSelectedModelButtonText,
 	resolveClineModelDisplayName,
 } from "@/components/detail-panels/cline-model-picker-options";
+import { useStaleTaskRestart } from "@/components/stale-task-restart-context";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { Spinner } from "@/components/ui/spinner";
@@ -396,6 +398,9 @@ export function BoardCard({
 		};
 	}, [descriptionFont, descriptionWidth, displayDescription]);
 
+	const staleTaskRestart = useStaleTaskRestart();
+	const staleReason = columnId === "in_progress" ? (staleTaskRestart?.staleReasonByTaskId[card.id] ?? null) : null;
+	const isRestartingStaleTask = staleTaskRestart?.restartingTaskIds.has(card.id) ?? false;
 	const isCreditLimit = isCardCreditLimitError(sessionSummary);
 	const renderStatusMarker = () => {
 		if (isCreditLimit) {
@@ -826,6 +831,28 @@ export function BoardCard({
 										}}
 									>
 										Open PR
+									</Button>
+								</div>
+							) : null}
+							{staleTaskRestart && (staleReason || isRestartingStaleTask) ? (
+								<div className="mt-1.5 flex flex-col gap-1">
+									{staleReason ? (
+										<p className="m-0 text-[12px] text-status-orange">
+											Looks stuck: {describeTaskSessionStaleReason(staleReason)}.
+										</p>
+									) : null}
+									<Button
+										size="sm"
+										fill
+										icon={isRestartingStaleTask ? <Spinner size={12} /> : <RotateCw size={12} />}
+										disabled={isRestartingStaleTask}
+										onMouseDown={stopEvent}
+										onClick={(event) => {
+											stopEvent(event);
+											staleTaskRestart.restartTask(card.id);
+										}}
+									>
+										{isRestartingStaleTask ? "Restarting..." : "Restart"}
 									</Button>
 								</div>
 							) : null}

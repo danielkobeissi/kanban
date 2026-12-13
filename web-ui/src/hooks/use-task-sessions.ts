@@ -48,6 +48,8 @@ interface StartTaskSessionResult {
 
 interface StartTaskSessionOptions {
 	resumeFromTrash?: boolean;
+	/** Replace a stuck or stopped session with a fresh one in the same worktree. */
+	restart?: boolean;
 }
 
 export interface UseTaskSessionsResult {
@@ -157,7 +159,7 @@ export function useTaskSessions({
 			}
 			try {
 				const kickoffPrompt = options?.resumeFromTrash ? "" : task.prompt.trim();
-				if (plannerEnabled && kickoffPrompt) {
+				if (plannerEnabled && kickoffPrompt && !options?.restart) {
 					showAppToast({
 						intent: "none",
 						message: `Planner is writing a plan for "${task.title}". The task agent starts when it is done.`,
@@ -174,6 +176,7 @@ export function useTaskSessions({
 					images: options?.resumeFromTrash ? undefined : task.images,
 					startInPlanMode: options?.resumeFromTrash ? undefined : task.startInPlanMode,
 					resumeFromTrash: options?.resumeFromTrash,
+					restart: options?.restart,
 					baseRef: task.baseRef,
 					cols: geometry.cols,
 					rows: geometry.rows,

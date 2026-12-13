@@ -355,7 +355,8 @@ export class TerminalSessionManager implements TerminalSessionService {
 				cols,
 				rows,
 				onData: (chunk) => {
-					if (!entry.active) {
+					// Output from a session that a restart already replaced is dropped.
+					if (!entry.active || entry.active.session !== session) {
 						return;
 					}
 
@@ -448,7 +449,8 @@ export class TerminalSessionManager implements TerminalSessionService {
 						return;
 					}
 					const currentActive = currentEntry.active;
-					if (!currentActive) {
+					// A session that a restart replaced exits silently: the new session owns the summary.
+					if (!currentActive || currentActive.session !== session) {
 						return;
 					}
 					stopWorkspaceTrustTimers(currentActive);
@@ -911,6 +913,28 @@ export class TerminalSessionManager implements TerminalSessionService {
 		}
 		this.emitSummary(summary);
 		return cloneSummary(summary);
+	}
+
+	/**
+	 * Stops a task's process for a restart. Its exit is not reported, so the next
+	 * startTaskSession call replaces it without the task ever looking finished or stopped.
+	 */
+	discardTaskSessionForRestart(taskId: string): void {
+		const entry = this.entries.get(taskId);
+		const active = entry?.active;
+		if (!entry || !active) {
+			return;
+		}
+		entry.active = null;
+		const cleanupFn = active.onSessionCleanup;
+		active.onSessionCleanup = null;
+		stopWorkspaceTrustTimers(active);
+		active.session.stop();
+		if (cleanupFn) {
+			cleanupFn().catch(() => {
+				// Best effort: cleanup failure is non-critical.
+			});
+		}
 	}
 
 	stopTaskSession(taskId: string): RuntimeTaskSessionSummary | null {

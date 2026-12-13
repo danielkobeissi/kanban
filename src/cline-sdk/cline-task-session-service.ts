@@ -81,6 +81,7 @@ export interface ClineTaskSessionService {
 	onMessage(listener: (taskId: string, message: ClineTaskMessage) => void): () => void;
 	startTaskSession(request: StartClineTaskSessionRequest): Promise<RuntimeTaskSessionSummary>;
 	stopTaskSession(taskId: string): Promise<RuntimeTaskSessionSummary | null>;
+	discardTaskSessionForRestart(taskId: string): Promise<void>;
 	abortTaskSession(taskId: string): Promise<RuntimeTaskSessionSummary | null>;
 	cancelTaskTurn(taskId: string): Promise<RuntimeTaskSessionSummary | null>;
 	sendTaskSessionInput(
@@ -161,6 +162,7 @@ function buildClineStartPrompt(prompt: string, startInPlanMode?: boolean): strin
 }
 export class InMemoryClineTaskSessionService implements ClineTaskSessionService {
 	private readonly pendingTurnCancelTaskIds = new Set<string>();
+	private readonly restartingTaskIds = new Set<string>();
 	private readonly providerIdByTaskId = new Map<string, string>();
 	private readonly sessionRuntime: ClineSessionRuntime;
 	private readonly messageRepository: ClineMessageRepository;
@@ -458,6 +460,25 @@ export class InMemoryClineTaskSessionService implements ClineTaskSessionService 
 		})();
 
 		return cloneSummary(entry.summary);
+	}
+
+	/**
+	 * Stops a task's SDK session for a restart without reporting it as interrupted, so the
+	 * next startTaskSession call replaces it while the card stays in progress.
+	 */
+	async discardTaskSessionForRestart(taskId: string): Promise<void> {
+		const entry = this.messageRepository.getTaskEntry(taskId);
+		if (!entry) {
+			return;
+		}
+		this.restartingTaskIds.add(taskId);
+		try {
+			this.pendingTurnCancelTaskIds.delete(taskId);
+			await this.sessionRuntime.stopTaskSession(taskId).catch(() => null);
+			updateSummary(entry, { state: "idle", reviewReason: null });
+		} finally {
+			this.restartingTaskIds.delete(taskId);
+		}
 	}
 
 	async stopTaskSession(taskId: string): Promise<RuntimeTaskSessionSummary | null> {
@@ -868,6 +889,10 @@ export class InMemoryClineTaskSessionService implements ClineTaskSessionService 
 	}
 
 	private handleTaskEvent(taskId: string, event: unknown): void {
+		// Events from a session being replaced by a restart must not move the task.
+		if (this.restartingTaskIds.has(taskId)) {
+			return;
+		}
 		const entry = this.messageRepository.getTaskEntry(taskId);
 		if (!entry) {
 			return;

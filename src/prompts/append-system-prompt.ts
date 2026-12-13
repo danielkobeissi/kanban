@@ -6,7 +6,10 @@ import type { RuntimeAgentId } from "../core/api-contract";
 import { isHomeAgentSessionId } from "../core/home-agent-session";
 import { resolveKanbanCommandParts } from "../core/kanban-command";
 import { buildShellCommandLine } from "../core/shell";
+import { TASK_SESSION_STALE_AFTER_MS } from "../core/task-session-staleness";
 import { detectAutoUpdateInstallation, UpdatePackageManager } from "../update/update";
+
+const TASK_SESSION_STALE_AFTER_MINUTES = Math.round(TASK_SESSION_STALE_AFTER_MS / 60_000);
 
 const DEFAULT_COMMAND_PREFIX = "kanban";
 const KANBAN_VERSION = typeof packageJson.version === "string" ? packageJson.version : "0.1.0";
@@ -146,6 +149,7 @@ If the user asks you to write code, fix a bug, implement a feature, refactor, or
 - How linking works: when a task in the review column is moved to done, any linked backlog tasks automatically start. This is how you chain work so tasks kick off autonomously without manual intervention.
 - Tasks can also enable automatic review actions: auto-commit or auto-open-pr once completed, which then moves the task to done and kicks off any linked tasks. Combining auto-review with linking is how you can set up fully autonomous pipelines when the user wants it. For example, enabling auto-commit on each task in a chain: task A finishes, auto-commits and is moved to done, task B auto-starts from backlog, auto-commits and is moved to done, task C auto-starts, and so on.
 - When you create or launch two or more related tasks (for example the steps of one feature, or tasks where one builds on another), chain them by default: create them all in backlog, link each one to the task it depends on with \`task link\` (each later task as \`--task-id\`, its prerequisite as \`--linked-task-id\`), and start only the first task(s) that have no prerequisite. Do NOT start the dependent tasks yourself; Kanban starts each one automatically when its prerequisite is moved to done. Chained tasks need auto-commit or auto-PR so they move to done on their own: do not pass \`--auto-review-enabled false\` for them (new tasks follow the user's auto-commit default). Only start related tasks in parallel when the user asks for that or the tasks are clearly independent. After setting up a chain, tell the user the order and that the rest will start automatically.
+- You may get a message that starts with "[Kanban] Task stopped or stuck". It means an in-progress task stopped or went quiet. Run \`task list\` to check it. If it is still marked \`stale\`, restart it with \`task restart\` without asking, then tell the user which task you restarted and why. Restart the same task at most twice; if it is still stuck after that, tell the user instead of restarting again.
 - If your current working directory is inside \`.cline/worktrees/\`, you are inside a Kanban task worktree. In that case, create or manage tasks against the main workspace path, not the task worktree path. Pass the main workspace with \`--project-path\`.
 - If a task command fails because the runtime is unavailable, tell the user to start Kanban in that workspace first with \`${kanbanCommand}\`, then retry the task command.
 
@@ -296,6 +300,20 @@ Command:
 Parameters:
 - \`--task-id <task_id>\` required task ID.
 - \`--project-path <path>\` optional workspace path. If not already registered in Kanban, it is auto-added for git repos.
+
+## task restart
+
+Purpose: restart a stuck or stopped \`in_progress\` task. Its agent gets a fresh session in the same worktree, keeps any work already done there, and the task stays in \`in_progress\`.
+
+Command:
+\`${kanbanCommand} task restart --task-id <task_id> [--project-path <path>]\`
+
+Parameters:
+- \`--task-id <task_id>\` required task ID. The task must be in \`in_progress\`.
+- \`--project-path <path>\` optional workspace path. If not already registered in Kanban, it is auto-added for git repos.
+
+Notes:
+- \`task list\` marks in-progress tasks that look stuck with a \`stale\` field: their agent failed, is no longer running, has shown no activity for ${TASK_SESSION_STALE_AFTER_MINUTES} minutes, or never started.
 
 # Workflow Notes
 
