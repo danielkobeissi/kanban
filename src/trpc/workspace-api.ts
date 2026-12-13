@@ -6,6 +6,7 @@ import type {
 	RuntimeGitSummaryResponse,
 	RuntimeGitSyncAction,
 	RuntimeGitSyncResponse,
+	RuntimeTaskCommitLandedResponse,
 	RuntimeTaskSessionSummary,
 	RuntimeWorkspaceChangesMode,
 	RuntimeWorkspaceFileSearchResponse,
@@ -27,6 +28,7 @@ import {
 import { getCommitDiff, getGitLog, getGitRefs } from "../workspace/git-history";
 import { discardGitChanges, getGitSyncSummary, runGitCheckoutAction, runGitSyncAction } from "../workspace/git-sync";
 import { searchWorkspaceFiles } from "../workspace/search-workspace-files";
+import { getTaskCommitLandedOnBase } from "../workspace/task-commit-landed";
 import {
 	deleteTaskWorktree,
 	ensureTaskWorktreeIfDoesntExist,
@@ -332,6 +334,30 @@ export function createWorkspaceApi(deps: CreateWorkspaceApiDependencies): Runtim
 				repoPath: workspaceScope.workspacePath,
 				taskId: body.taskId,
 			});
+		},
+		checkTaskCommitLanded: async (workspaceScope, input) => {
+			try {
+				const taskScope = normalizeRequiredTaskWorkspaceScopeInput(input);
+				const taskCwd = await resolveTaskCwd({
+					cwd: workspaceScope.workspacePath,
+					taskId: taskScope.taskId,
+					baseRef: taskScope.baseRef,
+					ensure: false,
+				});
+				const result = await getTaskCommitLandedOnBase({
+					cwd: taskCwd,
+					baseRef: taskScope.baseRef,
+					startCommit: input.startCommit ?? null,
+				});
+				return { ok: true, landed: result.landed, reason: result.reason } satisfies RuntimeTaskCommitLandedResponse;
+			} catch (error) {
+				return {
+					ok: false,
+					landed: false,
+					reason: "git_error",
+					error: error instanceof Error ? error.message : String(error),
+				} satisfies RuntimeTaskCommitLandedResponse;
+			}
 		},
 		loadTaskContext: async (workspaceScope, input) => {
 			const normalizedInput = normalizeRequiredTaskWorkspaceScopeInput(input);

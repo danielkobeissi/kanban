@@ -75,6 +75,8 @@ import type {
 	RuntimeTaskChatReloadResponse,
 	RuntimeTaskChatSendRequest,
 	RuntimeTaskChatSendResponse,
+	RuntimeTaskCommitLandedRequest,
+	RuntimeTaskCommitLandedResponse,
 	RuntimeTaskReviewRequest,
 	RuntimeTaskReviewResponse,
 	RuntimeTaskSessionInputRequest,
@@ -168,6 +170,8 @@ import {
 	runtimeTaskChatReloadResponseSchema,
 	runtimeTaskChatSendRequestSchema,
 	runtimeTaskChatSendResponseSchema,
+	runtimeTaskCommitLandedRequestSchema,
+	runtimeTaskCommitLandedResponseSchema,
 	runtimeTaskReviewRequestSchema,
 	runtimeTaskReviewResponseSchema,
 	runtimeTaskSessionInputRequestSchema,
@@ -338,6 +342,10 @@ export interface RuntimeTrpcContext {
 			scope: RuntimeTrpcWorkspaceScope,
 			input: RuntimeTaskWorkspaceInfoRequest,
 		) => Promise<RuntimeTaskWorkspaceInfoResponse>;
+		checkTaskCommitLanded: (
+			scope: RuntimeTrpcWorkspaceScope,
+			input: RuntimeTaskCommitLandedRequest,
+		) => Promise<RuntimeTaskCommitLandedResponse>;
 		searchFiles: (
 			scope: RuntimeTrpcWorkspaceScope,
 			input: RuntimeWorkspaceFileSearchRequest,
@@ -655,6 +663,12 @@ export const runtimeAppRouter = t.router({
 			.output(runtimeWorktreeDeleteResponseSchema)
 			.mutation(async ({ ctx, input }) => {
 				return await ctx.workspaceApi.deleteWorktree(ctx.workspaceScope, input);
+			}),
+		checkTaskCommitLanded: workspaceProcedure
+			.input(runtimeTaskCommitLandedRequestSchema)
+			.output(runtimeTaskCommitLandedResponseSchema)
+			.query(async ({ ctx, input }) => {
+				return await ctx.workspaceApi.checkTaskCommitLanded(ctx.workspaceScope, input);
 			}),
 		getTaskContext: workspaceProcedure
 			.input(runtimeTaskWorkspaceInfoRequestSchema)

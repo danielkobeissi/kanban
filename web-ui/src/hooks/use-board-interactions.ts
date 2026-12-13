@@ -6,8 +6,9 @@ import { notifyError, showAppToast } from "@/components/app-toaster";
 import type { TaskGitAction } from "@/git-actions/build-task-git-action-prompt";
 import { useLinkedBacklogTaskActions } from "@/hooks/use-linked-backlog-task-actions";
 import { useProgrammaticCardMoves } from "@/hooks/use-programmatic-card-moves";
-import { useReviewAutoActions } from "@/hooks/use-review-auto-actions";
+import { type CheckTaskCommitLanded, useReviewAutoActions } from "@/hooks/use-review-auto-actions";
 import type { UseTaskSessionsResult } from "@/hooks/use-task-sessions";
+import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
 import type { RuntimeTaskSessionSummary, RuntimeTaskWorkspaceInfoResponse } from "@/runtime/types";
 import {
 	applyDragResult,
@@ -99,6 +100,8 @@ export interface UseBoardInteractionsResult {
 	handleSendReviewComments: (taskId: string, text: string) => Promise<void>;
 	moveToTrashLoadingById: Record<string, boolean>;
 	trashTaskCount: number;
+	/** Moves the card to Done once a commit the user started from it has landed. */
+	trackManualCommit: (taskId: string) => void;
 }
 
 export function useBoardInteractions({
@@ -531,11 +534,35 @@ export function useBoardInteractions({
 		setRequestMoveTaskToTrashHandler(requestMoveTaskToTrash);
 	}, [requestMoveTaskToTrash, setRequestMoveTaskToTrashHandler]);
 
-	useReviewAutoActions({
+	const checkTaskCommitLanded = useCallback<CheckTaskCommitLanded>(
+		async (task, startCommit) => {
+			if (!currentProjectId) {
+				return null;
+			}
+			try {
+				return await getRuntimeTrpcClient(currentProjectId).workspace.checkTaskCommitLanded.query({
+					taskId: task.id,
+					baseRef: task.baseRef,
+					startCommit,
+				});
+			} catch (error) {
+				return {
+					ok: false,
+					landed: false,
+					reason: "git_error",
+					error: error instanceof Error ? error.message : String(error),
+				};
+			}
+		},
+		[currentProjectId],
+	);
+
+	const { trackManualCommit } = useReviewAutoActions({
 		board,
 		taskGitActionLoadingByTaskId,
 		runAutoReviewGitAction,
 		requestMoveTaskToTrash: requestMoveTaskToTrashWithAnimation,
+		checkTaskCommitLanded,
 		resetKey: currentProjectId,
 	});
 
@@ -912,5 +939,6 @@ export function useBoardInteractions({
 		handleSendReviewComments,
 		moveToTrashLoadingById,
 		trashTaskCount,
+		trackManualCommit,
 	};
 }

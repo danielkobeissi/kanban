@@ -600,6 +600,7 @@ export default function App(): ReactElement {
 		handleSendReviewComments,
 		moveToTrashLoadingById,
 		trashTaskCount,
+		trackManualCommit,
 	} = useBoardInteractions({
 		board,
 		setBoard,
@@ -621,6 +622,23 @@ export default function App(): ReactElement {
 		taskGitActionLoadingByTaskId,
 		runAutoReviewGitAction: runReviewedAutoReviewGitAction,
 	});
+
+	// A commit started from a card moves the card to Done once it has landed, which also starts
+	// the backlog tasks that depend on it.
+	const handleCommitTaskAndMoveToDone = useCallback(
+		(taskId: string) => {
+			trackManualCommit(taskId);
+			handleCommitTask(taskId);
+		},
+		[handleCommitTask, trackManualCommit],
+	);
+	const handleAgentCommitTaskAndMoveToDone = useCallback(
+		(taskId: string) => {
+			trackManualCommit(taskId);
+			handleAgentCommitTask(taskId);
+		},
+		[handleAgentCommitTask, trackManualCommit],
+	);
 
 	const {
 		handleCreateAndStartTask,
@@ -968,7 +986,7 @@ export default function App(): ReactElement {
 													inlineTaskEditor={inlineTaskEditor}
 													onEditTask={handleOpenEditTask}
 													onSaveTaskTitle={handleSaveTaskTitle}
-													onCommitTask={handleCommitTask}
+													onCommitTask={handleCommitTaskAndMoveToDone}
 													onOpenPrTask={handleOpenPrTask}
 													onCancelAutomaticTaskAction={handleCancelAutomaticTaskAction}
 													commitTaskLoadingById={commitTaskLoadingById}
@@ -1055,9 +1073,9 @@ export default function App(): ReactElement {
 											handleOpenEditTask(task, { preserveDetailSelection: true });
 										}}
 										onSaveTaskTitle={handleSaveTaskTitle}
-										onCommitTask={handleCommitTask}
+										onCommitTask={handleCommitTaskAndMoveToDone}
 										onOpenPrTask={handleOpenPrTask}
-										onAgentCommitTask={handleAgentCommitTask}
+										onAgentCommitTask={handleAgentCommitTaskAndMoveToDone}
 										onAgentOpenPrTask={handleAgentOpenPrTask}
 										commitTaskLoadingById={commitTaskLoadingById}
 										openPrTaskLoadingById={openPrTaskLoadingById}

@@ -574,6 +574,21 @@ export const runtimeWorktreeDeleteResponseSchema = z.object({
 });
 export type RuntimeWorktreeDeleteResponse = z.infer<typeof runtimeWorktreeDeleteResponseSchema>;
 
+export const runtimeTaskCommitLandedRequestSchema = z.object({
+	taskId: z.string(),
+	baseRef: z.string(),
+	startCommit: z.string().nullable().optional(),
+});
+export type RuntimeTaskCommitLandedRequest = z.infer<typeof runtimeTaskCommitLandedRequestSchema>;
+
+export const runtimeTaskCommitLandedResponseSchema = z.object({
+	ok: z.boolean(),
+	landed: z.boolean(),
+	reason: z.enum(["landed", "uncommitted_changes", "no_new_commit", "commits_not_on_base", "git_error"]),
+	error: z.string().optional(),
+});
+export type RuntimeTaskCommitLandedResponse = z.infer<typeof runtimeTaskCommitLandedResponseSchema>;
+
 export const runtimeTaskWorkspaceInfoRequestSchema = z.object({
 	taskId: z.string(),
 	baseRef: z.string(),

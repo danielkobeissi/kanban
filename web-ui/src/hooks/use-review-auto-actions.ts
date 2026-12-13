@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 
+import { showAppToast } from "@/components/app-toaster";
 import type { TaskGitAction } from "@/git-actions/build-task-git-action-prompt";
+import type { RuntimeTaskCommitLandedResponse } from "@/runtime/types";
 import { findCardSelection } from "@/state/board-state";
 import { getTaskWorkspaceSnapshot, subscribeToAnyTaskMetadata } from "@/stores/workspace-metadata-store";
 import type { BoardCard, BoardColumnId, BoardData, TaskAutoReviewMode } from "@/types";
@@ -21,6 +23,28 @@ interface RequestMoveTaskToTrashOptions {
 	skipWorkingChangeWarning?: boolean;
 }
 
+/** A git action we are waiting on; once the worktree is clean again the card moves to Done. */
+interface AwaitingGitAction {
+	action: TaskGitAction;
+	/** The user pressed Commit themselves, so it applies even without auto commit on the card. */
+	manual: boolean;
+	/** Worktree HEAD before the action, to tell a real commit from discarded changes. */
+	startCommit: string | null;
+}
+
+export type CheckTaskCommitLanded = (
+	task: BoardCard,
+	startCommit: string | null,
+) => Promise<RuntimeTaskCommitLandedResponse | null>;
+
+const COMMIT_NOT_LANDED_MESSAGES: Record<RuntimeTaskCommitLandedResponse["reason"], string> = {
+	landed: "",
+	uncommitted_changes: "its worktree still has uncommitted changes",
+	no_new_commit: "no new commit was made",
+	commits_not_on_base: "its commit is not on the base branch yet",
+	git_error: "git could not check the commit",
+};
+
 interface UseReviewAutoActionsOptions {
 	board: BoardData;
 	taskGitActionLoadingByTaskId: Record<string, TaskGitActionLoadingStateLike>;
@@ -30,7 +54,20 @@ interface UseReviewAutoActionsOptions {
 		fromColumnId: BoardColumnId,
 		options?: RequestMoveTaskToTrashOptions,
 	) => Promise<void>;
+	/**
+	 * Confirms a commit reached the base branch before the card moves to Done, which deletes the
+	 * worktree. Without it, a clean worktree after the commit is taken as success.
+	 */
+	checkTaskCommitLanded?: CheckTaskCommitLanded;
 	resetKey?: string | null;
+}
+
+export interface ReviewAutoActions {
+	/**
+	 * Call when the user starts a commit from a card, so the card moves to Done (and its dependent
+	 * tasks start) once the commit has landed, as it would with auto commit.
+	 */
+	trackManualCommit: (taskId: string) => void;
 }
 
 export function useReviewAutoActions({
@@ -38,12 +75,14 @@ export function useReviewAutoActions({
 	taskGitActionLoadingByTaskId,
 	runAutoReviewGitAction,
 	requestMoveTaskToTrash,
+	checkTaskCommitLanded,
 	resetKey,
-}: UseReviewAutoActionsOptions): void {
+}: UseReviewAutoActionsOptions): ReviewAutoActions {
 	const boardRef = useRef<BoardData>(board);
 	const runAutoReviewGitActionRef = useRef(runAutoReviewGitAction);
 	const requestMoveTaskToTrashRef = useRef(requestMoveTaskToTrash);
-	const awaitingCleanActionByTaskIdRef = useRef<Record<string, TaskGitAction>>({});
+	const checkTaskCommitLandedRef = useRef(checkTaskCommitLanded);
+	const awaitingCleanActionByTaskIdRef = useRef<Record<string, AwaitingGitAction>>({});
 	const timerByTaskIdRef = useRef<Record<string, number>>({});
 	type ScheduledAutoReviewAction = TaskAutoReviewMode | "move_to_done_after_git_action";
 	const scheduledActionByTaskIdRef = useRef<Record<string, ScheduledAutoReviewAction>>({});
@@ -60,6 +99,10 @@ export function useReviewAutoActions({
 	useEffect(() => {
 		requestMoveTaskToTrashRef.current = requestMoveTaskToTrash;
 	}, [requestMoveTaskToTrash]);
+
+	useEffect(() => {
+		checkTaskCommitLandedRef.current = checkTaskCommitLanded;
+	}, [checkTaskCommitLanded]);
 
 	const clearAutoReviewTimer = useCallback((taskId: string) => {
 		const timer = timerByTaskIdRef.current[taskId];
@@ -110,6 +153,30 @@ export function useReviewAutoActions({
 		clearAllAutoReviewState();
 	}, [clearAllAutoReviewState, resetKey]);
 
+	// Moves a card to Done after its git action. A commit is first checked against the base
+	// branch, because Done deletes the worktree and a failed cherry-pick would lose the work.
+	const moveToDoneAfterGitAction = useCallback(async (task: BoardCard, awaiting: AwaitingGitAction) => {
+		const checkLanded = checkTaskCommitLandedRef.current;
+		if (awaiting.action === "commit" && checkLanded) {
+			const check = await checkLanded(task, awaiting.startCommit);
+			if (!check?.ok || !check.landed) {
+				const why = check?.ok
+					? COMMIT_NOT_LANDED_MESSAGES[check.reason]
+					: (check?.error ?? COMMIT_NOT_LANDED_MESSAGES.git_error);
+				showAppToast({
+					intent: "warning",
+					icon: "warning-sign",
+					message: `"${task.title}" stays in Review: ${why}. Check it, then move it to Done.`,
+					timeout: 10_000,
+				});
+				return;
+			}
+		}
+		await requestMoveTaskToTrashRef.current(task.id, "review", {
+			skipWorkingChangeWarning: true,
+		});
+	}, []);
+
 	const evaluateAutoReview = useCallback(
 		(_trigger: { source: string; taskId?: string }) => {
 			const columnByTaskId = new Map<string, BoardColumnId>();
@@ -147,13 +214,14 @@ export function useReviewAutoActions({
 
 			for (const reviewTask of reviewCardsForAutomation) {
 				const autoReviewEnabled = isTaskAutoReviewEnabled(reviewTask);
-				if (!autoReviewEnabled) {
+				const awaitingAction = awaitingCleanActionByTaskIdRef.current[reviewTask.id] ?? null;
+				if (!autoReviewEnabled && !awaitingAction?.manual) {
 					delete awaitingCleanActionByTaskIdRef.current[reviewTask.id];
 					clearAutoReviewTimer(reviewTask.id);
 					continue;
 				}
 
-				const autoReviewMode = resolveTaskAutoReviewMode(reviewTask.autoReviewMode);
+				const autoReviewMode = awaitingAction?.action ?? resolveTaskAutoReviewMode(reviewTask.autoReviewMode);
 				const loadingState = taskGitActionLoadingByTaskId[reviewTask.id];
 				const isGitActionInFlight =
 					autoReviewMode === "commit"
@@ -167,7 +235,6 @@ export function useReviewAutoActions({
 				// - Review entries with zero changes (common during start-in-plan-mode planning loops) are intentionally ignored.
 				// - Once armed, a later review state with zero changes is treated as commit/pr success, then we auto-move to done.
 				const changedFiles = getTaskWorkspaceSnapshot(reviewTask.id)?.changedFiles;
-				const awaitingAction = awaitingCleanActionByTaskIdRef.current[reviewTask.id] ?? null;
 				if (awaitingAction) {
 					if (
 						changedFiles === 0 &&
@@ -179,22 +246,24 @@ export function useReviewAutoActions({
 							if (!latestSelection || latestSelection.column.id !== "review") {
 								return;
 							}
-							if (!isTaskAutoReviewEnabled(latestSelection.card)) {
+							const latestAwaiting = awaitingCleanActionByTaskIdRef.current[reviewTask.id];
+							if (!latestAwaiting || moveToTrashInFlightTaskIdsRef.current.has(reviewTask.id)) {
 								return;
 							}
-							const latestMode = resolveTaskAutoReviewMode(latestSelection.card.autoReviewMode);
-							if (latestMode !== autoReviewMode) {
-								return;
+							if (!latestAwaiting.manual) {
+								if (!isTaskAutoReviewEnabled(latestSelection.card)) {
+									return;
+								}
+								const latestMode = resolveTaskAutoReviewMode(latestSelection.card.autoReviewMode);
+								if (latestMode !== autoReviewMode) {
+									return;
+								}
 							}
 							moveToTrashInFlightTaskIdsRef.current.add(reviewTask.id);
-							void requestMoveTaskToTrashRef
-								.current(reviewTask.id, "review", {
-									skipWorkingChangeWarning: true,
-								})
-								.finally(() => {
-									delete awaitingCleanActionByTaskIdRef.current[reviewTask.id];
-									moveToTrashInFlightTaskIdsRef.current.delete(reviewTask.id);
-								});
+							void moveToDoneAfterGitAction(latestSelection.card, latestAwaiting).finally(() => {
+								delete awaitingCleanActionByTaskIdRef.current[reviewTask.id];
+								moveToTrashInFlightTaskIdsRef.current.delete(reviewTask.id);
+							});
 						});
 					} else {
 						clearAutoReviewTimer(reviewTask.id);
@@ -219,16 +288,21 @@ export function useReviewAutoActions({
 					if (latestMode !== autoReviewMode) {
 						return;
 					}
-					awaitingCleanActionByTaskIdRef.current[reviewTask.id] = latestMode;
+					const armed: AwaitingGitAction = {
+						action: latestMode,
+						manual: false,
+						startCommit: getTaskWorkspaceSnapshot(reviewTask.id)?.headCommit ?? null,
+					};
+					awaitingCleanActionByTaskIdRef.current[reviewTask.id] = armed;
 					void runAutoReviewGitActionRef.current(reviewTask.id, latestMode).then((triggered) => {
-						if (!triggered && awaitingCleanActionByTaskIdRef.current[reviewTask.id] === latestMode) {
+						if (!triggered && awaitingCleanActionByTaskIdRef.current[reviewTask.id] === armed) {
 							delete awaitingCleanActionByTaskIdRef.current[reviewTask.id];
 						}
 					});
 				});
 			}
 		},
-		[clearAutoReviewTimer, scheduleAutoReviewAction, taskGitActionLoadingByTaskId],
+		[clearAutoReviewTimer, moveToDoneAfterGitAction, scheduleAutoReviewAction, taskGitActionLoadingByTaskId],
 	);
 
 	useEffect(() => {
@@ -249,4 +323,17 @@ export function useReviewAutoActions({
 			});
 		});
 	}, [evaluateAutoReview]);
+
+	const trackManualCommit = useCallback((taskId: string) => {
+		if (moveToTrashInFlightTaskIdsRef.current.has(taskId)) {
+			return;
+		}
+		awaitingCleanActionByTaskIdRef.current[taskId] = {
+			action: "commit",
+			manual: true,
+			startCommit: getTaskWorkspaceSnapshot(taskId)?.headCommit ?? null,
+		};
+	}, []);
+
+	return useMemo(() => ({ trackManualCommit }), [trackManualCommit]);
 }
