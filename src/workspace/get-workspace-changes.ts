@@ -1,4 +1,4 @@
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
 
 import type {
@@ -6,6 +6,7 @@ import type {
 	RuntimeWorkspaceFileChange,
 	RuntimeWorkspaceFileStatus,
 } from "../core/api-contract";
+import { readDiffFileContent, toDiffFileContent } from "./diff-file-content";
 import { getGitStdout } from "./git-utils";
 
 const WORKSPACE_CHANGES_CACHE_MAX_ENTRIES = 128;
@@ -166,25 +167,9 @@ function pruneWorkspaceChangesCache(): void {
 	}
 }
 
-async function readHeadFile(repoRoot: string, path: string): Promise<string | null> {
-	try {
-		return await getGitStdout(["show", `HEAD:${path}`], repoRoot);
-	} catch {
-		return null;
-	}
-}
-
 async function readFileAtRef(repoRoot: string, ref: string, path: string): Promise<string | null> {
 	try {
-		return await getGitStdout(["show", `${ref}:${path}`], repoRoot);
-	} catch {
-		return null;
-	}
-}
-
-async function readWorkingTreeFile(repoRoot: string, path: string): Promise<string | null> {
-	try {
-		return await readFile(join(repoRoot, path), "utf8");
+		return toDiffFileContent(await getGitStdout(["show", `${ref}:${path}`], repoRoot)).text;
 	} catch {
 		return null;
 	}
@@ -283,11 +268,12 @@ async function readDiffStatFromRef(repoRoot: string, fromRef: string, path: stri
 async function buildFileChange(repoRoot: string, entry: NameStatusEntry): Promise<RuntimeWorkspaceFileChange> {
 	const basePath = entry.previousPath ?? entry.path;
 	const oldText =
-		entry.status === "added" || entry.status === "untracked" ? null : await readHeadFile(repoRoot, basePath);
-	const newText = entry.status === "deleted" ? null : await readWorkingTreeFile(repoRoot, entry.path);
+		entry.status === "added" || entry.status === "untracked" ? null : await readFileAtRef(repoRoot, "HEAD", basePath);
+	const newContent = entry.status === "deleted" ? null : await readDiffFileContent(join(repoRoot, entry.path));
+	const newText = newContent?.text ?? null;
 	const stats =
 		entry.status === "untracked"
-			? { additions: toLineCount(newText ?? ""), deletions: 0 }
+			? { additions: newContent && !newContent.omitted ? toLineCount(newContent.text) : 0, deletions: 0 }
 			: ((await readDiffStat(repoRoot, entry.path)) ?? fallbackStats(oldText, newText));
 
 	return {
@@ -334,10 +320,11 @@ async function buildFileChangeFromRef(
 		entry.status === "added" || entry.status === "untracked"
 			? null
 			: await readFileAtRef(repoRoot, fromRef, basePath);
-	const newText = entry.status === "deleted" ? null : await readWorkingTreeFile(repoRoot, entry.path);
+	const newContent = entry.status === "deleted" ? null : await readDiffFileContent(join(repoRoot, entry.path));
+	const newText = newContent?.text ?? null;
 	const stats =
 		entry.status === "untracked"
-			? { additions: toLineCount(newText ?? ""), deletions: 0 }
+			? { additions: newContent && !newContent.omitted ? toLineCount(newContent.text) : 0, deletions: 0 }
 			: ((await readDiffStatFromRef(repoRoot, fromRef, entry.path)) ?? fallbackStats(oldText, newText));
 
 	return {

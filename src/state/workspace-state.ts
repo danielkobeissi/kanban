@@ -1,6 +1,5 @@
-import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readFile, realpath, rm } from "node:fs/promises";
+import { readFile, realpath, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { z } from "zod";
@@ -16,9 +15,9 @@ import {
 	runtimeTaskSessionSummarySchema,
 	runtimeWorkspaceStateSaveRequestSchema,
 } from "../core/api-contract";
-import { createGitProcessEnv } from "../core/git-process-env";
 import { updateTaskDependencies } from "../core/task-board-mutations";
 import { type LockRequest, lockedFileSystem } from "../fs/locked-file-system";
+import { runGit } from "../workspace/git-utils";
 
 const RUNTIME_HOME_PARENT_DIR = ".cline";
 const RUNTIME_HOME_DIR = "kanban";
@@ -424,32 +423,24 @@ function findWorkspaceEntry(index: WorkspaceIndexFile, repoPath: string): Worksp
 	return entry;
 }
 
-function runGitCapture(cwd: string, args: string[]): string | null {
-	const result = spawnSync("git", args, {
-		cwd,
-		encoding: "utf8",
-		stdio: ["ignore", "pipe", "ignore"],
-		env: createGitProcessEnv(),
-	});
-	if (result.status !== 0 || typeof result.stdout !== "string") {
-		return null;
-	}
-	const value = result.stdout.trim();
-	return value.length > 0 ? value : null;
+// Asynchronous on purpose: a synchronous git call stalls every request and terminal stream.
+async function runGitCapture(cwd: string, args: string[]): Promise<string | null> {
+	const result = await runGit(cwd, args);
+	return result.ok && result.stdout.length > 0 ? result.stdout : null;
 }
 
-function detectGitRoot(cwd: string): string | null {
+function detectGitRoot(cwd: string): Promise<string | null> {
 	return runGitCapture(cwd, ["rev-parse", "--show-toplevel"]);
 }
 
-function detectGitCurrentBranch(repoPath: string): string | null {
+function detectGitCurrentBranch(repoPath: string): Promise<string | null> {
 	return runGitCapture(repoPath, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
 }
 
-function detectGitBranches(repoPath: string): string[] {
+async function detectGitBranches(repoPath: string): Promise<string[]> {
 	// TODO: support showing remote branches again once worktree creation can safely fetch/pull
 	// and resolve missing local tracking branches automatically.
-	const output = runGitCapture(repoPath, ["for-each-ref", "--format=%(refname:short)", "refs/heads"]);
+	const output = await runGitCapture(repoPath, ["for-each-ref", "--format=%(refname:short)", "refs/heads"]);
 	if (!output) {
 		return [];
 	}
@@ -465,8 +456,7 @@ function detectGitBranches(repoPath: string): string[] {
 	return Array.from(unique).sort((left, right) => left.localeCompare(right));
 }
 
-function detectGitDefaultBranch(repoPath: string, branches: string[]): string | null {
-	const remoteHead = runGitCapture(repoPath, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]);
+function detectGitDefaultBranch(remoteHead: string | null, branches: string[]): string | null {
 	if (remoteHead) {
 		const normalized = remoteHead.startsWith("origin/") ? remoteHead.slice("origin/".length) : remoteHead;
 		if (normalized) {
@@ -482,16 +472,15 @@ function detectGitDefaultBranch(repoPath: string, branches: string[]): string | 
 	return branches[0] ?? null;
 }
 
-function detectGitRepositoryInfo(repoPath: string): RuntimeGitRepositoryInfo {
-	const gitRoot = detectGitRoot(repoPath);
-	if (!gitRoot) {
-		throw new Error(`No git repository detected at ${repoPath}`);
-	}
-
-	const currentBranch = detectGitCurrentBranch(repoPath);
-	const branches = detectGitBranches(repoPath);
+// Callers pass a path resolveWorkspacePath already confirmed to be a git repository.
+async function detectGitRepositoryInfo(repoPath: string): Promise<RuntimeGitRepositoryInfo> {
+	const [currentBranch, branches, remoteHead] = await Promise.all([
+		detectGitCurrentBranch(repoPath),
+		detectGitBranches(repoPath),
+		runGitCapture(repoPath, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]),
+	]);
 	const orderedBranches = currentBranch && !branches.includes(currentBranch) ? [currentBranch, ...branches] : branches;
-	const defaultBranch = detectGitDefaultBranch(repoPath, orderedBranches);
+	const defaultBranch = detectGitDefaultBranch(remoteHead, orderedBranches);
 
 	return {
 		currentBranch,
@@ -509,7 +498,7 @@ async function resolveWorkspacePath(cwd: string): Promise<string> {
 		canonicalCwd = resolvedCwd;
 	}
 
-	const gitRoot = detectGitRoot(canonicalCwd);
+	const gitRoot = await detectGitRoot(canonicalCwd);
 	if (!gitRoot) {
 		throw new Error(`No git repository detected at ${canonicalCwd}`);
 	}
@@ -564,7 +553,7 @@ export async function loadWorkspaceContext(
 			repoPath,
 			workspaceId: existingEntry.workspaceId,
 			statePath: getWorkspaceDirectoryPath(existingEntry.workspaceId),
-			git: detectGitRepositoryInfo(repoPath),
+			git: await detectGitRepositoryInfo(repoPath),
 		};
 	}
 
@@ -583,9 +572,29 @@ export async function loadWorkspaceContext(
 			repoPath,
 			workspaceId: ensured.entry.workspaceId,
 			statePath: getWorkspaceDirectoryPath(ensured.entry.workspaceId),
-			git: detectGitRepositoryInfo(repoPath),
+			git: await detectGitRepositoryInfo(repoPath),
 		};
 	});
+}
+
+/**
+ * The id and path of a project, for scoping a request. Unlike loadWorkspaceContextById it runs no
+ * git commands: it is on the path of every API call.
+ */
+export async function loadWorkspaceScopeById(
+	workspaceId: string,
+): Promise<{ workspaceId: string; repoPath: string } | null> {
+	const index = await readWorkspaceIndex();
+	const entry = index.entries[workspaceId];
+	if (!entry) {
+		return null;
+	}
+	try {
+		await stat(join(entry.repoPath, ".git"));
+	} catch {
+		return null;
+	}
+	return { workspaceId: entry.workspaceId, repoPath: entry.repoPath };
 }
 
 export async function loadWorkspaceContextById(workspaceId: string): Promise<RuntimeWorkspaceContext | null> {

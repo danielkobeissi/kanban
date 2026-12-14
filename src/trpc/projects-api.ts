@@ -11,7 +11,7 @@ import { parseDirectoryListRequest, parseProjectAddRequest, parseProjectRemoveRe
 import {
 	listWorkspaceIndexEntries,
 	loadWorkspaceContext,
-	loadWorkspaceContextById,
+	loadWorkspaceScopeById,
 	loadWorkspaceState,
 	removeWorkspaceIndexEntry,
 	removeWorkspaceStateFiles,
@@ -72,7 +72,7 @@ export function createProjectsApi(deps: CreateProjectsApiDependencies): RuntimeT
 		addProject: async (preferredWorkspaceId, input) => {
 			const body = parseProjectAddRequest(input);
 			const preferredWorkspaceContext = preferredWorkspaceId
-				? await loadWorkspaceContextById(preferredWorkspaceId)
+				? await loadWorkspaceScopeById(preferredWorkspaceId)
 				: null;
 			const resolveBasePath = preferredWorkspaceContext?.repoPath ?? deps.getActiveWorkspacePath() ?? process.cwd();
 			try {
