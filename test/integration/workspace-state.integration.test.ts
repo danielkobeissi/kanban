@@ -9,11 +9,14 @@ import type { WorkspaceStateConflictError } from "../../src/state/workspace-stat
 import {
 	getWorkspacesRootPath,
 	listWorkspaceIndexEntries,
+	loadKanbanChatMessages,
+	loadKanbanChats,
 	loadWorkspaceContext,
 	loadWorkspaceContextById,
 	loadWorkspaceState,
 	removeWorkspaceIndexEntry,
 	saveWorkspaceState,
+	startKanbanChat,
 } from "../../src/state/workspace-state";
 import { createGitTestEnv } from "../utilities/git-env";
 import { createTempDir } from "../utilities/temp-dir";
@@ -137,6 +140,27 @@ describe.sequential("workspace-state integration", () => {
 				const loadedAfterConflict = await loadWorkspaceState(workspacePath);
 				expect(loadedAfterConflict.revision).toBe(2);
 				expect(loadedAfterConflict.board.columns[0]?.cards[0]?.prompt).toBe("Task Two");
+			} finally {
+				cleanup();
+			}
+		});
+	});
+
+	it("saves a left Kanban Agent conversation so it can be read again", async () => {
+		await withTemporaryHome(async () => {
+			const { path: sandboxRoot, cleanup } = createTempDir("kanban-chats-");
+			try {
+				const workspacePath = join(sandboxRoot, "project-a");
+				mkdirSync(workspacePath, { recursive: true });
+				initGitRepository(workspacePath);
+				const messages = [{ role: "user" as const, content: "Add dark mode", createdAt: 5 }];
+
+				await startKanbanChat(workspacePath, messages);
+
+				const saved = (await loadKanbanChats(workspacePath)).find((chat) => chat.hasMessages);
+				expect(saved?.title).toBe("Add dark mode");
+				expect(await loadKanbanChatMessages(workspacePath, saved?.id ?? "")).toEqual(messages);
+				expect(await loadKanbanChatMessages(workspacePath, "../board")).toEqual([]);
 			} finally {
 				cleanup();
 			}
