@@ -21,6 +21,8 @@ import type { BoardCard, BoardColumnId, BoardData, BoardDependency } from "@/typ
 
 const BOARD_COLUMN_ORDER: BoardColumnId[] = ["backlog", "in_progress", "review", "trash"];
 
+const STALLED_MOVE_TIMEOUT_MS = 2000;
+
 export type RequestProgrammaticCardMove = (move: ProgrammaticCardMoveInFlight) => boolean;
 
 function isRectVerticallyVisibleWithinContainer(rect: DOMRect, containerRect: DOMRect): boolean {
@@ -100,6 +102,58 @@ export function KanbanBoard({
 	useEffect(() => {
 		latestDataRef.current = data;
 	}, [data]);
+
+	// The animated drag only reports its drop once the browser has rendered it, which may never happen
+	// (a window in the background). Such a move is applied without the animation, or the card would
+	// stay put and every later automatic move would wait behind it.
+	const [dragContextKey, setDragContextKey] = useState(0);
+	const stalledMoveTimerRef = useRef<number | null>(null);
+	const onDragEndRef = useRef(onDragEnd);
+	useEffect(() => {
+		onDragEndRef.current = onDragEnd;
+	}, [onDragEnd]);
+
+	const clearStalledMoveTimer = useCallback(() => {
+		if (stalledMoveTimerRef.current !== null) {
+			window.clearTimeout(stalledMoveTimerRef.current);
+			stalledMoveTimerRef.current = null;
+		}
+	}, []);
+	useEffect(() => clearStalledMoveTimer, [clearStalledMoveTimer]);
+
+	const watchForStalledMove = useCallback(
+		(move: ProgrammaticCardMoveInFlight) => {
+			clearStalledMoveTimer();
+			stalledMoveTimerRef.current = window.setTimeout(() => {
+				stalledMoveTimerRef.current = null;
+				if (programmaticCardMoveInFlightRef.current !== move) {
+					return;
+				}
+				const source = latestDataRef.current.columns.find((column) => column.id === move.fromColumnId);
+				const index = source?.cards.findIndex((card) => card.id === move.taskId) ?? -1;
+				programmaticCardMoveInFlightRef.current = null;
+				setProgrammaticCardMoveInFlight(null);
+				setActiveDragTaskId(null);
+				setActiveDragSourceColumnId(null);
+				dragOccurredRef.current = false;
+				// Remounting is the only way to discard a drag that is already dropping.
+				setDragContextKey((key) => key + 1);
+				if (index < 0) {
+					return;
+				}
+				onDragEndRef.current({
+					draggableId: move.taskId,
+					type: "CARD",
+					source: { droppableId: move.fromColumnId, index },
+					destination: { droppableId: move.toColumnId, index: 0 },
+					reason: "DROP",
+					mode: "FLUID",
+					combine: null,
+				});
+			}, STALLED_MOVE_TIMEOUT_MS);
+		},
+		[clearStalledMoveTimer],
+	);
 
 	const programmaticSensor: Sensor = useCallback((api: SensorAPI) => {
 		sensorApiRef.current = api;
@@ -273,6 +327,7 @@ export function KanbanBoard({
 				};
 
 				window.requestAnimationFrame(animate);
+				watchForStalledMove(move);
 				return true;
 			}
 
@@ -319,6 +374,7 @@ export function KanbanBoard({
 					performStep(0);
 				});
 			});
+			watchForStalledMove(move);
 			return true;
 		},
 		[
@@ -326,6 +382,7 @@ export function KanbanBoard({
 			clearProgrammaticCardMoveInFlight,
 			getElementClientCenter,
 			getProgrammaticTopTargetClientSelection,
+			watchForStalledMove,
 		],
 	);
 
@@ -352,13 +409,14 @@ export function KanbanBoard({
 		(result: DropResult) => {
 			setActiveDragTaskId(null);
 			setActiveDragSourceColumnId(null);
+			clearStalledMoveTimer();
 			clearProgrammaticCardMoveInFlight(result.draggableId);
 			requestAnimationFrame(() => {
 				dragOccurredRef.current = false;
 			});
 			onDragEnd(result);
 		},
-		[clearProgrammaticCardMoveInFlight, onDragEnd],
+		[clearProgrammaticCardMoveInFlight, clearStalledMoveTimer, onDragEnd],
 	);
 
 	// Dependency links should reroute as soon as motion starts, not only after drop.
@@ -370,6 +428,7 @@ export function KanbanBoard({
 
 	return (
 		<DragDropContext
+			key={dragContextKey}
 			onBeforeCapture={handleBeforeCapture}
 			onDragStart={handleDragStart}
 			onDragEnd={handleDragEnd}

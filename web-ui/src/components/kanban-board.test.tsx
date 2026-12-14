@@ -225,4 +225,79 @@ describe("KanbanBoard", () => {
 
 		expect(boardElement?.dataset.programmaticCardMove).toBe("true");
 	});
+
+	it("moves the card anyway when the animated drag never finishes", async () => {
+		const dragActions = {
+			isActive: vi.fn(() => true),
+			move: vi.fn(),
+			drop: vi.fn(),
+			cancel: vi.fn(),
+			moveRight: vi.fn(),
+		};
+		dndMock.sensorApi = {
+			tryGetLock: vi.fn(() => ({
+				snapLift: vi.fn(() => dragActions),
+				isActive: vi.fn(() => true),
+				abort: vi.fn(),
+			})),
+		};
+		const card = {
+			id: "source-task",
+			title: "Source task",
+			prompt: "Source task",
+			startInPlanMode: false,
+			baseRef: "main",
+			createdAt: 1,
+			updatedAt: 1,
+		};
+		const board: BoardData = {
+			columns: [
+				{ id: "backlog", title: "Backlog", cards: [card] },
+				{ id: "in_progress", title: "In Progress", cards: [] },
+				{ id: "review", title: "Review", cards: [] },
+				{ id: "trash", title: "Done", cards: [] },
+			],
+			dependencies: [],
+		};
+		const onDragEnd = vi.fn();
+		let requestMove: RequestProgrammaticCardMove | null = null;
+
+		await act(async () => {
+			root.render(
+				<KanbanBoard
+					data={board}
+					taskSessions={{}}
+					onCardSelect={() => {}}
+					onCreateTask={() => {}}
+					dependencies={[]}
+					onDragEnd={onDragEnd}
+					onRequestProgrammaticCardMoveReady={(nextRequestMove) => {
+						requestMove = nextRequestMove;
+					}}
+				/>,
+			);
+		});
+		await act(async () => {
+			requestMove?.({
+				taskId: "source-task",
+				fromColumnId: "backlog",
+				toColumnId: "in_progress",
+				insertAtTop: false,
+			});
+		});
+		expect(onDragEnd).not.toHaveBeenCalled();
+
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(3000);
+		});
+
+		expect(onDragEnd).toHaveBeenCalledTimes(1);
+		expect(onDragEnd.mock.calls[0]?.[0]).toMatchObject({
+			draggableId: "source-task",
+			source: { droppableId: "backlog", index: 0 },
+			destination: { droppableId: "in_progress", index: 0 },
+		});
+		const boardElement = container.querySelector<HTMLElement>(".kb-board");
+		expect(boardElement?.dataset.programmaticCardMove).toBeUndefined();
+	});
 });
