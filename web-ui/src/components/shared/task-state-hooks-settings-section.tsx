@@ -20,9 +20,15 @@ const TASK_STATE_OPTIONS: ReadonlyArray<{ value: RuntimeTaskState; label: string
 ];
 // Before hooks stop a move that has not happened yet: starting a task, and moving it to Review or Done.
 const STATES_WITH_BEFORE_HOOKS: ReadonlySet<RuntimeTaskState> = new Set(["in_progress", "review", "done"]);
+const STATES_WITH_BEFORE_INSTRUCTIONS: ReadonlySet<RuntimeTaskState> = new Set(["review", "done"]);
 const DEFAULT_HOOK_TIMEOUT_SECONDS = 60;
-// A task agent can only take an instruction when it starts and when it stops for Review.
-const TASK_AGENT_INSTRUCTION_STATES: ReadonlySet<RuntimeTaskState> = new Set(["in_progress", "review"]);
+// A task agent can take an instruction when it starts, before or after Review, and before Done. Any
+// other instruction goes to the Kanban Agent.
+function canTaskAgentTake(state: RuntimeTaskState, phase: RuntimeTaskStateHookPhase): boolean {
+	return (
+		state === "review" || (state === "in_progress" && phase === "before") || (state === "done" && phase === "before")
+	);
+}
 
 // Changing the type, target or state can leave a combination that cannot work; this repairs it.
 function toSupportedHook(hook: RuntimeTaskStateHook): RuntimeTaskStateHook {
@@ -30,10 +36,15 @@ function toSupportedHook(hook: RuntimeTaskStateHook): RuntimeTaskStateHook {
 		return STATES_WITH_BEFORE_HOOKS.has(hook.state) ? hook : { ...hook, phase: "after" };
 	}
 	if (hook.target === "kanban_agent") {
-		return { ...hook, phase: "after" };
+		return STATES_WITH_BEFORE_INSTRUCTIONS.has(hook.state) ? hook : { ...hook, phase: "after" };
 	}
-	const state = TASK_AGENT_INSTRUCTION_STATES.has(hook.state) ? hook.state : "review";
-	return { ...hook, state, phase: state === "in_progress" ? "before" : "after" };
+	if (hook.state === "in_progress") {
+		return { ...hook, phase: "before" };
+	}
+	if (hook.state === "backlog") {
+		return { ...hook, state: "review" };
+	}
+	return canTaskAgentTake(hook.state, hook.phase) ? hook : { ...hook, phase: "before" };
 }
 
 function createHook(): RuntimeTaskStateHook {
@@ -61,10 +72,15 @@ function TaskStateHookRow({
 	const fieldsDisabled = disabled || !hook.enabled;
 	const isInstruction = hook.type === "instruction";
 	const isTaskAgentInstruction = isInstruction && hook.target !== "kanban_agent";
-	const canRunBefore = isInstruction
-		? isTaskAgentInstruction && hook.state === "in_progress"
-		: STATES_WITH_BEFORE_HOOKS.has(hook.state);
+	const canRunBefore =
+		STATES_WITH_BEFORE_HOOKS.has(hook.state) &&
+		!(isInstruction && !isTaskAgentInstruction && hook.state === "in_progress");
 	const canRunAfter = !(isTaskAgentInstruction && hook.state === "in_progress");
+	// Picking a phase or state the task agent cannot take hands the instruction to the Kanban Agent.
+	const changeTiming = (state: RuntimeTaskState, phase: RuntimeTaskStateHookPhase) => {
+		const needsKanbanAgent = isTaskAgentInstruction && state !== "in_progress" && !canTaskAgentTake(state, phase);
+		onChange(toSupportedHook({ ...hook, state, phase, ...(needsKanbanAgent ? { target: "kanban_agent" } : {}) }));
+	};
 	return (
 		<div className="flex flex-wrap items-center gap-2 py-2 border-t border-border first:border-t-0">
 			<RadixSwitch.Root
@@ -105,7 +121,7 @@ function TaskStateHookRow({
 			) : null}
 			<NativeSelect
 				value={hook.phase}
-				onChange={(event) => onChange({ ...hook, phase: event.target.value as RuntimeTaskStateHookPhase })}
+				onChange={(event) => changeTiming(hook.state, event.target.value as RuntimeTaskStateHookPhase)}
 				disabled={fieldsDisabled}
 				aria-label="When the hook runs"
 				style={{ minWidth: 90 }}
@@ -114,24 +130,21 @@ function TaskStateHookRow({
 					Before
 				</option>
 				<option value="after" disabled={!canRunAfter}>
-					After
+					{isTaskAgentInstruction && hook.state === "done" ? "After (Kanban Agent)" : "After"}
 				</option>
 			</NativeSelect>
 			<NativeSelect
 				value={hook.state}
-				onChange={(event) => {
-					const state = event.target.value as RuntimeTaskState;
-					// The task agent is gone once a task is Done, so such an instruction goes to the Kanban Agent.
-					const needsKanbanAgent = isTaskAgentInstruction && !TASK_AGENT_INSTRUCTION_STATES.has(state);
-					onChange(toSupportedHook({ ...hook, state, ...(needsKanbanAgent ? { target: "kanban_agent" } : {}) }));
-				}}
+				onChange={(event) => changeTiming(event.target.value as RuntimeTaskState, hook.phase)}
 				disabled={fieldsDisabled}
 				aria-label="Task state"
 				style={{ minWidth: 130 }}
 			>
 				{TASK_STATE_OPTIONS.map((option) => (
 					<option key={option.value} value={option.value}>
-						{isTaskAgentInstruction && !TASK_AGENT_INSTRUCTION_STATES.has(option.value)
+						{isTaskAgentInstruction &&
+						option.value !== "in_progress" &&
+						!canTaskAgentTake(option.value, hook.phase)
 							? `${option.label} (Kanban Agent)`
 							: option.label}
 					</option>
@@ -212,9 +225,10 @@ export function TaskStateHooksSettingsSection({
 				<code>KANBAN_TO_STATE</code>, <code>KANBAN_TASK_WORKTREE</code> and <code>KANBAN_PROJECT_PATH</code>.
 			</p>
 			<p className="text-text-secondary text-[13px] mt-0 mb-2">
-				An instruction for the task agent is added to its starting prompt (before In Progress) or sent when it
-				reaches Review. One for the Kanban Agent is sent after the change, if its panel has a running session. Each
-				instruction is sent once per task.
+				An instruction for the task agent is added to its starting prompt (before In Progress), or sent before or
+				after Review, or before Done. Before Review and before Done, the move waits for the agent to work on it; for
+				Done, move the task again once it finishes. One for the Kanban Agent is sent if its panel has a running
+				session, and never holds a move. Each instruction is sent once per task.
 			</p>
 			{hooks.map((hook, index) => (
 				<TaskStateHookRow

@@ -119,16 +119,34 @@ export type DeliverInstruction = (
 	input: DeliverInstructionInput,
 ) => Promise<{ delivered: boolean; reason?: string }>;
 
+/** Instructions sent while a move to Review or Done is about to happen. */
+function selectBeforeInstructionHooks(
+	hooks: readonly RuntimeTaskStateHook[],
+	state: RuntimeTaskState,
+): RuntimeTaskStateHook[] {
+	// Before In Progress there is no agent yet: those go into the starting prompt.
+	if (state !== "review" && state !== "done") {
+		return [];
+	}
+	return hooks.filter(
+		(hook) => hook.enabled && hook.type === "instruction" && hook.phase === "before" && hook.state === state,
+	);
+}
+
 function buildInstructionMessage(
 	target: RuntimeTaskStateHookTarget,
 	transition: TaskStateTransition,
+	phase: RuntimeTaskStateHookPhase,
 	instruction: string,
 ): string {
+	const state = describeTaskState(transition.to);
 	if (target === "task_agent") {
-		return `Kanban state hook: this task reached ${describeTaskState(transition.to)}.\n\n${instruction}`;
+		const event = phase === "before" ? `is about to move to ${state}` : `reached ${state}`;
+		return `Kanban state hook: this task ${event}.\n\n${instruction}`;
 	}
 	const from = transition.from ? ` from ${describeTaskState(transition.from)}` : "";
-	return `Kanban state hook: task "${transition.title}" (id ${transition.taskId}) moved${from} to ${describeTaskState(transition.to)}.\n\n${instruction}`;
+	const event = phase === "before" ? `is about to move${from} to ${state}` : `moved${from} to ${state}`;
+	return `Kanban state hook: task "${transition.title}" (id ${transition.taskId}) ${event}.\n\n${instruction}`;
 }
 
 // Task agent instructions for In Progress go into the starting prompt, so only the rest are sent.
@@ -276,7 +294,7 @@ export interface TaskStateHookService {
 	runBeforeHooks: (
 		scope: TaskStateHookScope,
 		transition: TaskStateTransition,
-	) => Promise<{ blocked: boolean; message?: string }>;
+	) => Promise<{ blocked: boolean; message?: string; waitingForAgent?: boolean }>;
 	/**
 	 * Diffs a saved board against the last one seen for the project and runs the after hooks of
 	 * every move. The first board seen for a project only becomes the baseline.
@@ -355,15 +373,18 @@ export function createTaskStateHookService(deps: TaskStateHookServiceDependencie
 	// to Review, which would otherwise send it again for ever.
 	const sentInstructionKeys = new Set<string>();
 
+	/** Returns whether any of them went to the task's own agent just now. */
 	const sendInstructions = async (
 		scope: TaskStateHookScope,
 		hooks: readonly RuntimeTaskStateHook[],
 		transition: TaskStateTransition,
-	): Promise<void> => {
+		phase: RuntimeTaskStateHookPhase,
+	): Promise<boolean> => {
+		let sentToTaskAgent = false;
 		if (!deps.deliverInstruction) {
-			return;
+			return sentToTaskAgent;
 		}
-		for (const hook of selectAfterInstructionHooks(hooks, transition.to)) {
+		for (const hook of hooks) {
 			const key = `${scope.workspaceId}:${transition.taskId}:${hook.id}`;
 			if (sentInstructionKeys.has(key)) {
 				continue;
@@ -374,7 +395,7 @@ export function createTaskStateHookService(deps: TaskStateHookServiceDependencie
 				.deliverInstruction(scope, {
 					target,
 					taskId: transition.taskId,
-					text: buildInstructionMessage(target, transition, hook.instruction ?? ""),
+					text: buildInstructionMessage(target, transition, phase, hook.instruction ?? ""),
 				})
 				.catch((error: unknown) => ({
 					delivered: false,
@@ -386,8 +407,11 @@ export function createTaskStateHookService(deps: TaskStateHookServiceDependencie
 				warn(
 					`Instruction hook for ${describeTaskState(transition.to)} was not sent for "${transition.title}": ${result.reason ?? "unknown reason"}`,
 				);
+			} else if (target === "task_agent") {
+				sentToTaskAgent = true;
 			}
 		}
+		return sentToTaskAgent;
 	};
 
 	const buildContext = async (
@@ -409,7 +433,12 @@ export function createTaskStateHookService(deps: TaskStateHookServiceDependencie
 		const isGated =
 			BLOCKING_BEFORE_HOOK_STATES.includes(transition.to) &&
 			!(transition.to === "review" && transition.from !== "in_progress");
-		const beforeHooks = isGated ? selectTaskStateHooks(hooks, transition.to, "before") : [];
+		const beforeHooks = isGated
+			? [
+					...selectTaskStateHooks(hooks, transition.to, "before"),
+					...selectBeforeInstructionHooks(hooks, transition.to),
+				]
+			: [];
 		if (beforeHooks.length > 0) {
 			const longestBeforeHookMs = Math.max(...beforeHooks.map((hook) => hook.timeoutSeconds)) * 1000;
 			const approved = await takeDecision(
@@ -420,7 +449,7 @@ export function createTaskStateHookService(deps: TaskStateHookServiceDependencie
 				return;
 			}
 		}
-		await sendInstructions(scope, hooks, transition);
+		await sendInstructions(scope, selectAfterInstructionHooks(hooks, transition.to), transition, "after");
 		const result = await runTaskStateHooks({
 			hooks,
 			phase: "after",
@@ -444,6 +473,21 @@ export function createTaskStateHookService(deps: TaskStateHookServiceDependencie
 				: null;
 			try {
 				const hooks = decision ? await deps.loadHooks(scope) : [];
+				const instructionHooks = selectBeforeInstructionHooks(hooks, transition.to);
+				const sentToTaskAgent = await sendInstructions(scope, instructionHooks, transition, "before");
+				if (sentToTaskAgent) {
+					// The agent works on it first; the commands run when the move is asked for again.
+					decision?.resolve(false);
+					const next =
+						transition.to === "done"
+							? "Move it to Done again once the agent finishes."
+							: "It moves to Review once the agent finishes.";
+					return {
+						blocked: true,
+						waitingForAgent: true,
+						message: `Sent the before-${describeTaskState(transition.to)} instruction to the agent of "${transition.title}". ${next}`,
+					};
+				}
 				if (selectTaskStateHooks(hooks, transition.to, "before").length === 0) {
 					decision?.resolve(true);
 					return { blocked: false };

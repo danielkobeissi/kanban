@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { RuntimeBoardColumnId, RuntimeBoardData, RuntimeTaskStateHook } from "../../../src/core/api-contract";
 import {
 	createTaskStateHookService,
+	type DeliverInstruction,
 	diffBoardTransitions,
 	type HookCommandRunner,
 	runHookCommand,
@@ -327,6 +328,30 @@ describe("instruction hooks", () => {
 
 		await vi.waitFor(() => expect(deliverInstruction).toHaveBeenCalledTimes(2));
 		expect(deliverInstruction.mock.calls[1]?.[1].text).toContain('task "Task t1" (id t1) moved from Review to Done');
+	});
+
+	it("holds the move to Review while the agent works on a before-Review instruction, then lets it go", async () => {
+		const deliverInstruction = vi.fn<DeliverInstruction>(async () => ({ delivered: true }));
+		const runCommand = succeedingRunner();
+		const service = createTaskStateHookService({
+			loadHooks: async () => [
+				hook({ id: "doc", type: "instruction", state: "review", phase: "before", instruction: "Add docs." }),
+				hook({ id: "test", state: "review", phase: "before", command: "npm test" }),
+			],
+			deliverInstruction,
+			runCommand,
+		});
+		const toReview: TaskStateTransition = { ...transitionToDone, from: "in_progress", to: "review" };
+
+		const first = await service.runBeforeHooks(scope, toReview);
+		expect(first).toMatchObject({ blocked: true, waitingForAgent: true });
+		expect(deliverInstruction.mock.calls[0]?.[1].text).toContain("is about to move to Review");
+		expect(runCommand).not.toHaveBeenCalled();
+
+		const second = await service.runBeforeHooks(scope, toReview);
+		expect(second.blocked).toBe(false);
+		expect(deliverInstruction).toHaveBeenCalledTimes(1);
+		expect(runCommand).toHaveBeenCalledTimes(1);
 	});
 
 	it("gives the starting prompt only the task agent's In Progress instructions", async () => {

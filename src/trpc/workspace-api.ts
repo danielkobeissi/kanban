@@ -369,7 +369,7 @@ export function createWorkspaceApi(deps: CreateWorkspaceApiDependencies): Runtim
 					from: columnToTaskState(column.id),
 					to: input.toState,
 				});
-				return { ok: true, blocked: result.blocked, message: result.message };
+				return { ok: true, ...result };
 			} catch (error) {
 				return {
 					ok: false,

@@ -29,19 +29,20 @@ export function useReviewMoveGate({ workspaceId, enabled }: { workspaceId: strin
 			void getRuntimeTrpcClient(workspaceId)
 				.workspace.runTaskStateBeforeHooks.mutate({ taskId, toState: "review" })
 				// Kanban could not reach its runtime; move the card rather than strand it.
-				.catch(() => ({ blocked: false, message: undefined }))
+				.catch(() => ({ blocked: false, message: undefined, waitingForAgent: false }))
 				.then((result) => {
+					// Shown even if the agent has already picked up the instruction and started working.
+					if (result.blocked) {
+						showAppToast({
+							intent: result.waitingForAgent ? "warning" : "danger",
+							message: result.message ?? "A before-Review hook kept this task in In Progress.",
+						});
+					}
 					// The agent started working again while the hooks ran.
 					if (verdicts[taskId] !== "pending") {
 						return;
 					}
 					verdicts[taskId] = result.blocked ? "blocked" : "passed";
-					if (result.blocked) {
-						showAppToast({
-							intent: "danger",
-							message: result.message ?? "A before-Review hook kept this task in In Progress.",
-						});
-					}
 					setVerdictVersion((current) => current + 1);
 				});
 			return false;

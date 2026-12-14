@@ -1020,6 +1020,8 @@ export const runtimeTaskStateBeforeHooksResponseSchema = z.object({
 	ok: z.boolean(),
 	blocked: z.boolean(),
 	message: z.string().optional(),
+	/** The move waits for an instruction sent to the task's agent; nothing failed. */
+	waitingForAgent: z.boolean().optional(),
 });
 export type RuntimeTaskStateBeforeHooksResponse = z.infer<typeof runtimeTaskStateBeforeHooksResponseSchema>;
 
