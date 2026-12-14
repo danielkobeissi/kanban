@@ -82,6 +82,8 @@ import type {
 	RuntimeTaskChatSendResponse,
 	RuntimeTaskCommitLandedRequest,
 	RuntimeTaskCommitLandedResponse,
+	RuntimeTaskCommitRequest,
+	RuntimeTaskCommitResponse,
 	RuntimeTaskReviewRequest,
 	RuntimeTaskReviewResponse,
 	RuntimeTaskSessionInputRequest,
@@ -184,6 +186,8 @@ import {
 	runtimeTaskChatSendResponseSchema,
 	runtimeTaskCommitLandedRequestSchema,
 	runtimeTaskCommitLandedResponseSchema,
+	runtimeTaskCommitRequestSchema,
+	runtimeTaskCommitResponseSchema,
 	runtimeTaskReviewRequestSchema,
 	runtimeTaskReviewResponseSchema,
 	runtimeTaskSessionInputRequestSchema,
@@ -369,6 +373,10 @@ export interface RuntimeTrpcContext {
 			scope: RuntimeTrpcWorkspaceScope,
 			input: RuntimeTaskWorkspaceInfoRequest,
 		) => Promise<RuntimeTaskWorkspaceInfoResponse>;
+		commitTaskToBase: (
+			scope: RuntimeTrpcWorkspaceScope,
+			input: RuntimeTaskCommitRequest,
+		) => Promise<RuntimeTaskCommitResponse>;
 		checkTaskCommitLanded: (
 			scope: RuntimeTrpcWorkspaceScope,
 			input: RuntimeTaskCommitLandedRequest,
@@ -700,6 +708,12 @@ export const runtimeAppRouter = t.router({
 			.output(runtimeTaskStateBeforeHooksResponseSchema)
 			.mutation(async ({ ctx, input }) => {
 				return await ctx.workspaceApi.runTaskStateBeforeHooks(ctx.workspaceScope, input);
+			}),
+		commitTaskToBase: workspaceProcedure
+			.input(runtimeTaskCommitRequestSchema)
+			.output(runtimeTaskCommitResponseSchema)
+			.mutation(async ({ ctx, input }) => {
+				return await ctx.workspaceApi.commitTaskToBase(ctx.workspaceScope, input);
 			}),
 		checkTaskCommitLanded: workspaceProcedure
 			.input(runtimeTaskCommitLandedRequestSchema)

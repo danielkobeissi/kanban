@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { showAppToast } from "@/components/app-toaster";
 import { type UseGitHistoryDataResult, useGitHistoryData } from "@/components/git-history/use-git-history-data";
 import { buildTaskGitActionPrompt, type TaskGitAction } from "@/git-actions/build-task-git-action-prompt";
+import { commitTaskWithoutAgent } from "@/git-actions/commit-task-without-agent";
 import { sendTaskAgentPrompt } from "@/hooks/send-task-agent-prompt";
 import { isNativeClineAgentSelected } from "@/runtime/native-agent";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
@@ -476,11 +477,19 @@ export function useGitActions({
 		}
 	}, [currentProjectId, isDiscardingHomeWorkingChanges, refreshGitHistory]);
 
+	// An automatic commit is made by Kanban itself; the agent only takes over when that fails.
 	const runAutoReviewGitAction = useCallback(
 		async (taskId: string, action: TaskGitAction) => {
+			if (
+				action === "commit" &&
+				currentProjectId &&
+				(await commitTaskWithoutAgent(currentProjectId, board, taskId))
+			) {
+				return true;
+			}
 			return await runTaskGitAction(taskId, action, "card");
 		},
-		[runTaskGitAction],
+		[board, currentProjectId, runTaskGitAction],
 	);
 
 	const resetGitActionState = useCallback(() => {

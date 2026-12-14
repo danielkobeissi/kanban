@@ -59,6 +59,8 @@ interface UseReviewAutoActionsOptions {
 	 * worktree. Without it, a clean worktree after the commit is taken as success.
 	 */
 	checkTaskCommitLanded?: CheckTaskCommitLanded;
+	/** Only one open window acts on its own; a commit the user starts here still applies. */
+	isAutomationLeader?: boolean;
 	resetKey?: string | null;
 }
 
@@ -76,6 +78,7 @@ export function useReviewAutoActions({
 	runAutoReviewGitAction,
 	requestMoveTaskToTrash,
 	checkTaskCommitLanded,
+	isAutomationLeader = true,
 	resetKey,
 }: UseReviewAutoActionsOptions): ReviewAutoActions {
 	const boardRef = useRef<BoardData>(board);
@@ -177,6 +180,24 @@ export function useReviewAutoActions({
 		});
 	}, []);
 
+	// Nothing tracks a commit after a reload, so a clean card asks git whether its commit landed.
+	// Only a cherry-picked commit proves one was made: a clean worktree alone may never have changed.
+	const checkedHeadByTaskIdRef = useRef<Record<string, string>>({});
+	const moveToDoneIfAlreadyLanded = useCallback(async (task: BoardCard) => {
+		const headCommit = getTaskWorkspaceSnapshot(task.id)?.headCommit;
+		const checkLanded = checkTaskCommitLandedRef.current;
+		if (!checkLanded || !headCommit || checkedHeadByTaskIdRef.current[task.id] === headCommit) {
+			return;
+		}
+		checkedHeadByTaskIdRef.current[task.id] = headCommit;
+		const check = await checkLanded(task, null);
+		if (!check?.ok || !check.landed || !check.cherryPicked || awaitingCleanActionByTaskIdRef.current[task.id]) {
+			return;
+		}
+		await requestMoveTaskToTrashRef.current(task.id, "review", { skipWorkingChangeWarning: true });
+	}, []);
+	const moveToDoneIfAlreadyLandedRef = useRef(moveToDoneIfAlreadyLanded);
+
 	const evaluateAutoReview = useCallback(
 		(_trigger: { source: string; taskId?: string }) => {
 			const columnByTaskId = new Map<string, BoardColumnId>();
@@ -271,6 +292,14 @@ export function useReviewAutoActions({
 					continue;
 				}
 
+				if (!isAutomationLeader) {
+					clearAutoReviewTimer(reviewTask.id);
+					continue;
+				}
+
+				if (changedFiles === 0 && autoReviewMode === "commit" && !isGitActionInFlight) {
+					void moveToDoneIfAlreadyLandedRef.current(reviewTask);
+				}
 				if ((changedFiles ?? 0) <= 0 || isGitActionInFlight) {
 					clearAutoReviewTimer(reviewTask.id);
 					continue;
@@ -302,7 +331,13 @@ export function useReviewAutoActions({
 				});
 			}
 		},
-		[clearAutoReviewTimer, moveToDoneAfterGitAction, scheduleAutoReviewAction, taskGitActionLoadingByTaskId],
+		[
+			clearAutoReviewTimer,
+			isAutomationLeader,
+			moveToDoneAfterGitAction,
+			scheduleAutoReviewAction,
+			taskGitActionLoadingByTaskId,
+		],
 	);
 
 	useEffect(() => {

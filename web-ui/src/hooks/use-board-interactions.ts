@@ -84,6 +84,8 @@ interface UseBoardInteractionsInput {
 	readyForReviewNotificationsEnabled: boolean;
 	taskGitActionLoadingByTaskId: Record<string, TaskGitActionLoadingStateLike>;
 	runAutoReviewGitAction: (taskId: string, action: TaskGitAction) => Promise<boolean>;
+	/** False when another open window is the one driving automatic commits. */
+	isAutomationLeader?: boolean;
 }
 
 export interface UseBoardInteractionsResult {
@@ -130,6 +132,7 @@ export function useBoardInteractions({
 	readyForReviewNotificationsEnabled,
 	taskGitActionLoadingByTaskId,
 	runAutoReviewGitAction,
+	isAutomationLeader,
 	visibleTaskIds = null,
 	gateReviewMoves = false,
 }: UseBoardInteractionsInput): UseBoardInteractionsResult {
@@ -611,6 +614,7 @@ export function useBoardInteractions({
 		runAutoReviewGitAction,
 		requestMoveTaskToTrash: requestMoveTaskToTrashWithAnimation,
 		checkTaskCommitLanded,
+		isAutomationLeader,
 		resetKey: currentProjectId,
 	});
 

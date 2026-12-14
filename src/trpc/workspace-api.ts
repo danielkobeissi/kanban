@@ -7,6 +7,7 @@ import type {
 	RuntimeGitSyncAction,
 	RuntimeGitSyncResponse,
 	RuntimeTaskCommitLandedResponse,
+	RuntimeTaskCommitResponse,
 	RuntimeTaskSessionSummary,
 	RuntimeTaskStateBeforeHooksResponse,
 	RuntimeWorkspaceChangesMode,
@@ -38,6 +39,7 @@ import { getCommitDiff, getGitLog, getGitRefs } from "../workspace/git-history";
 import { discardGitChanges, getGitSyncSummary, runGitCheckoutAction, runGitSyncAction } from "../workspace/git-sync";
 import { searchWorkspaceFiles } from "../workspace/search-workspace-files";
 import { getTaskCommitLandedOnBase } from "../workspace/task-commit-landed";
+import { commitTaskToBase } from "../workspace/task-commit-to-base";
 import {
 	deleteTaskWorktree,
 	ensureTaskWorktreeIfDoesntExist,
@@ -393,7 +395,12 @@ export function createWorkspaceApi(deps: CreateWorkspaceApiDependencies): Runtim
 					baseRef: taskScope.baseRef,
 					startCommit: input.startCommit ?? null,
 				});
-				return { ok: true, landed: result.landed, reason: result.reason } satisfies RuntimeTaskCommitLandedResponse;
+				return {
+					ok: true,
+					landed: result.landed,
+					reason: result.reason,
+					cherryPicked: result.cherryPicked,
+				} satisfies RuntimeTaskCommitLandedResponse;
 			} catch (error) {
 				return {
 					ok: false,
@@ -401,6 +408,26 @@ export function createWorkspaceApi(deps: CreateWorkspaceApiDependencies): Runtim
 					reason: "git_error",
 					error: error instanceof Error ? error.message : String(error),
 				} satisfies RuntimeTaskCommitLandedResponse;
+			}
+		},
+		commitTaskToBase: async (workspaceScope, input) => {
+			try {
+				const taskScope = normalizeRequiredTaskWorkspaceScopeInput(input);
+				const cwd = await resolveTaskCwd({
+					cwd: workspaceScope.workspacePath,
+					taskId: taskScope.taskId,
+					baseRef: taskScope.baseRef,
+					ensure: false,
+				});
+				const result = await commitTaskToBase({ cwd, baseRef: taskScope.baseRef, message: input.message });
+				return (
+					result.committed ? { committed: true } : { committed: false, error: result.reason }
+				) satisfies RuntimeTaskCommitResponse;
+			} catch (error) {
+				return {
+					committed: false,
+					error: error instanceof Error ? error.message : String(error),
+				} satisfies RuntimeTaskCommitResponse;
 			}
 		},
 		loadTaskContext: async (workspaceScope, input) => {

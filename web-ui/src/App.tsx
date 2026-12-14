@@ -117,6 +117,7 @@ export default function App(): ReactElement {
 		streamError,
 		isRuntimeDisconnected,
 		hasReceivedSnapshot,
+		isAutomationLeader,
 		navigationCurrentProjectId,
 		removingProjectId,
 		hasNoProjects,
@@ -417,6 +418,7 @@ export default function App(): ReactElement {
 		sendTaskChatMessage,
 	});
 	const staleTaskMonitor = useStaleTaskMonitor({
+		isAutomationLeader,
 		currentProjectId,
 		board,
 		sessions,
@@ -638,6 +640,7 @@ export default function App(): ReactElement {
 		readyForReviewNotificationsEnabled,
 		taskGitActionLoadingByTaskId,
 		runAutoReviewGitAction: runReviewedAutoReviewGitAction,
+		isAutomationLeader,
 	});
 
 	// A commit started from a card moves the card to Done once it has landed, which also starts

@@ -11,6 +11,8 @@ export interface TaskCommitLandedResult {
 	landed: boolean;
 	reason: TaskCommitLandedReason;
 	headCommit: string | null;
+	/** The base branch has the change under another hash, so a commit was certainly made and landed. */
+	cherryPicked?: boolean;
 }
 
 /**
@@ -59,5 +61,6 @@ export async function getTaskCommitLandedOnBase(input: {
 	if (missingOnBase) {
 		return { landed: false, reason: "commits_not_on_base", headCommit };
 	}
-	return { landed: true, reason: "landed", headCommit };
+	const cherryPicked = cherry.stdout.split("\n").some((line) => line.trim().startsWith("-"));
+	return { landed: true, reason: "landed", headCommit, cherryPicked };
 }

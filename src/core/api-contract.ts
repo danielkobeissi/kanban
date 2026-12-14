@@ -455,6 +455,13 @@ export type RuntimeStateStreamClineSessionContextUpdatedMessage = z.infer<
 	typeof runtimeStateStreamClineSessionContextUpdatedMessageSchema
 >;
 
+export const runtimeStateStreamAutomationLeaderMessageSchema = z.object({
+	type: z.literal("automation_leader_updated"),
+	workspaceId: z.string(),
+	isLeader: z.boolean(),
+});
+export type RuntimeStateStreamAutomationLeaderMessage = z.infer<typeof runtimeStateStreamAutomationLeaderMessageSchema>;
+
 export const runtimeStateStreamErrorMessageSchema = z.object({
 	type: z.literal("error"),
 	message: z.string(),
@@ -472,6 +479,7 @@ export const runtimeStateStreamMessageSchema = z.discriminatedUnion("type", [
 	runtimeStateStreamTaskChatClearedMessageSchema,
 	runtimeStateStreamMcpAuthUpdatedMessageSchema,
 	runtimeStateStreamClineSessionContextUpdatedMessageSchema,
+	runtimeStateStreamAutomationLeaderMessageSchema,
 	runtimeStateStreamErrorMessageSchema,
 ]);
 export type RuntimeStateStreamMessage = z.infer<typeof runtimeStateStreamMessageSchema>;
@@ -576,6 +584,19 @@ export const runtimeWorktreeDeleteResponseSchema = z.object({
 });
 export type RuntimeWorktreeDeleteResponse = z.infer<typeof runtimeWorktreeDeleteResponseSchema>;
 
+export const runtimeTaskCommitRequestSchema = z.object({
+	taskId: z.string(),
+	baseRef: z.string(),
+	message: z.string().min(1),
+});
+export type RuntimeTaskCommitRequest = z.infer<typeof runtimeTaskCommitRequestSchema>;
+
+export const runtimeTaskCommitResponseSchema = z.object({
+	committed: z.boolean(),
+	error: z.string().optional(),
+});
+export type RuntimeTaskCommitResponse = z.infer<typeof runtimeTaskCommitResponseSchema>;
+
 export const runtimeTaskCommitLandedRequestSchema = z.object({
 	taskId: z.string(),
 	baseRef: z.string(),
@@ -587,6 +608,7 @@ export const runtimeTaskCommitLandedResponseSchema = z.object({
 	ok: z.boolean(),
 	landed: z.boolean(),
 	reason: z.enum(["landed", "uncommitted_changes", "no_new_commit", "commits_not_on_base", "git_error"]),
+	cherryPicked: z.boolean().optional(),
 	error: z.string().optional(),
 });
 export type RuntimeTaskCommitLandedResponse = z.infer<typeof runtimeTaskCommitLandedResponseSchema>;

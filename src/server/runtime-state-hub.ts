@@ -21,6 +21,7 @@ import type {
 	RuntimeTaskSessionSummary,
 } from "../core/api-contract";
 import type { TerminalSessionManager } from "../terminal/session-manager";
+import { announceAutomationLeader } from "./automation-leader";
 import { createWorkspaceMetadataMonitor } from "./workspace-metadata-monitor";
 import type { ResolvedWorkspaceStreamTarget, WorkspaceRegistry } from "./workspace-registry";
 
@@ -234,6 +235,7 @@ export function createRuntimeStateHub(deps: CreateRuntimeStateHubDependencies): 
 				if (clients.size === 0) {
 					runtimeStateClientsByWorkspaceId.delete(workspaceId);
 				}
+				announceAutomationLeader(workspaceId, clients, sendRuntimeStateMessage);
 			}
 		}
 		runtimeStateWorkspaceIdByClient.delete(client);
@@ -454,6 +456,7 @@ export function createRuntimeStateHub(deps: CreateRuntimeStateHubDependencies): 
 					workspaceClients.add(client);
 					runtimeStateClientsByWorkspaceId.set(monitorWorkspaceId, workspaceClients);
 					runtimeStateWorkspaceIdByClient.set(client, monitorWorkspaceId);
+					announceAutomationLeader(monitorWorkspaceId, workspaceClients, sendRuntimeStateMessage);
 					const clineSummaries = Array.from(
 						clinePreviousSummaryByWorkspaceId.get(monitorWorkspaceId)?.values() ?? [],
 					);

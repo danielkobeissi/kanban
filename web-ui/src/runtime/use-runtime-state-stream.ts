@@ -60,6 +60,8 @@ export interface UseRuntimeStateStreamResult {
 	streamError: string | null;
 	isRuntimeDisconnected: boolean;
 	hasReceivedSnapshot: boolean;
+	/** This window is the one that reviews, commits and moves cards on its own. */
+	isAutomationLeader: boolean;
 }
 
 interface RuntimeStateStreamStore {
@@ -76,11 +78,14 @@ interface RuntimeStateStreamStore {
 	streamError: string | null;
 	isRuntimeDisconnected: boolean;
 	hasReceivedSnapshot: boolean;
+	/** This window is the one that reviews, commits and moves cards on its own. */
+	isAutomationLeader: boolean;
 }
 
 type RuntimeStateStreamAction =
 	| { type: "requested_workspace_changed" }
 	| { type: "stream_connected" }
+	| { type: "automation_leader_updated"; isLeader: boolean }
 	| { type: "snapshot"; payload: RuntimeStateStreamSnapshotMessage }
 	| {
 			type: "projects_updated";
@@ -113,6 +118,7 @@ function createInitialRuntimeStateStreamStore(requestedWorkspaceId: string | nul
 		streamError: null,
 		isRuntimeDisconnected: false,
 		hasReceivedSnapshot: false,
+		isAutomationLeader: false,
 	};
 }
 
@@ -163,6 +169,7 @@ function runtimeStateStreamReducer(
 			streamError: null,
 			isRuntimeDisconnected: false,
 			hasReceivedSnapshot: false,
+			isAutomationLeader: false,
 			latestMcpAuthStatuses: state.latestMcpAuthStatuses,
 			clineSessionContextVersion: state.clineSessionContextVersion,
 			taskChatClearedVersion: state.taskChatClearedVersion,
@@ -199,7 +206,11 @@ function runtimeStateStreamReducer(
 			streamError: null,
 			isRuntimeDisconnected: false,
 			hasReceivedSnapshot: true,
+			isAutomationLeader: state.isAutomationLeader,
 		};
+	}
+	if (action.type === "automation_leader_updated") {
+		return { ...state, isAutomationLeader: action.isLeader };
 	}
 	if (action.type === "projects_updated") {
 		const didProjectChange = action.nextProjectId !== state.currentProjectId;
@@ -298,6 +309,7 @@ function runtimeStateStreamReducer(
 			...state,
 			streamError: action.message,
 			isRuntimeDisconnected: true,
+			isAutomationLeader: false,
 		};
 	}
 	return state;
@@ -451,6 +463,12 @@ export function useRuntimeStateStream(requestedWorkspaceId: string | null): UseR
 						});
 						return;
 					}
+					if (payload.type === "automation_leader_updated") {
+						if (payload.workspaceId === activeWorkspaceId) {
+							dispatch({ type: "automation_leader_updated", isLeader: payload.isLeader });
+						}
+						return;
+					}
 					if (payload.type === "mcp_auth_updated") {
 						dispatch({
 							type: "mcp_auth_updated",
@@ -521,5 +539,6 @@ export function useRuntimeStateStream(requestedWorkspaceId: string | null): UseR
 		streamError: state.streamError,
 		isRuntimeDisconnected: state.isRuntimeDisconnected,
 		hasReceivedSnapshot: state.hasReceivedSnapshot,
+		isAutomationLeader: state.isAutomationLeader,
 	};
 }

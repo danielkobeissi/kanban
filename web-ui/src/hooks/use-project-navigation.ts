@@ -58,6 +58,7 @@ export interface UseProjectNavigationResult {
 	streamError: string | null;
 	isRuntimeDisconnected: boolean;
 	hasReceivedSnapshot: boolean;
+	isAutomationLeader: boolean;
 	hasNoProjects: boolean;
 	isProjectSwitching: boolean;
 	handleSelectProject: (projectId: string) => void;
@@ -92,6 +93,7 @@ export function useProjectNavigation({ onProjectSwitchStart }: UseProjectNavigat
 		streamError,
 		isRuntimeDisconnected,
 		hasReceivedSnapshot,
+		isAutomationLeader,
 		taskChatClearedVersion,
 	} = useRuntimeStateStream(requestedProjectId);
 
@@ -283,6 +285,7 @@ export function useProjectNavigation({ onProjectSwitchStart }: UseProjectNavigat
 		streamError,
 		isRuntimeDisconnected,
 		hasReceivedSnapshot,
+		isAutomationLeader,
 		hasNoProjects,
 		isProjectSwitching,
 		handleSelectProject,
