@@ -1,7 +1,9 @@
 // Owns the live SDK session host plus taskId to sessionId bindings.
 // This is the runtime-facing layer for starting, looking up, resuming, and
 // stopping native Cline sessions without exposing SDK details upstream.
+
 import type { RuntimeClineReasoningEffort, RuntimeTaskImage, RuntimeTaskSessionMode } from "../core/api-contract";
+import { createKanbanCommandTool } from "./cline-command-tool";
 import { extractClineSessionId } from "./cline-event-adapter";
 import {
 	type ClineMcpRuntimeService,
@@ -238,7 +240,7 @@ export class InMemoryClineSessionRuntime implements ClineSessionRuntime {
 						providerId: request.providerId,
 						modelId: request.modelId,
 					}),
-					...(hasMcpExtraTools ? { extraTools: mcpToolBundle?.tools ?? [] } : {}),
+					extraTools: [...(mcpToolBundle?.tools ?? []), createKanbanCommandTool(request.cwd)],
 				},
 				...(request.requestToolApproval
 					? { capabilities: { requestToolApproval: request.requestToolApproval } }

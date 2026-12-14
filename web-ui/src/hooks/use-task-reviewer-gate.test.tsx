@@ -110,6 +110,7 @@ describe("useTaskReviewerGate on tasks without auto commit/PR", () => {
 	let previousActEnvironment: boolean | undefined;
 
 	beforeEach(() => {
+		window.localStorage.clear();
 		showAppToastMock.mockReset();
 		reviewTaskMutateMock.mockReset();
 		previousActEnvironment = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;

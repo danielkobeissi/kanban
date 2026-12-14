@@ -10,6 +10,7 @@ import {
 	ClineCore,
 	type ClineCoreStartInput,
 	type CoreSessionEvent,
+	createBuiltinTools,
 	createUserInstructionConfigService,
 	formatRulesForSystemPrompt,
 	getClineDefaultSystemPrompt,
@@ -22,11 +23,17 @@ import {
 	type ToolApprovalResult,
 	type UserInstructionConfigService,
 } from "@clinebot/core";
+import type { AgentTool } from "@clinebot/shared";
 import { CLINE_BUILTIN_SLASH_COMMANDS } from "./cline-slash-commands";
 import { getCliTelemetryService } from "./cline-telemetry-service";
 
 export { TelemetryLoggerSink, TelemetryService } from "@clinebot/core";
 
+export type { AgentTool };
+// A function, not an alias: tests mock the SDK without this export.
+export function createClineSdkBuiltinTools(options: Parameters<typeof createBuiltinTools>[0]): AgentTool[] {
+	return createBuiltinTools(options);
+}
 export type ClineSdkSessionHost = ClineCore;
 export type ClineSdkBasicLogger = BasicLogger;
 export type ClineSdkAgentEvent = AgentEvent;

@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef } from "react";
 
 import { showAppToast } from "@/components/app-toaster";
 import type { TaskGitAction } from "@/git-actions/build-task-git-action-prompt";
+import { getReviewerRounds, setReviewerRounds } from "@/hooks/reviewer-rounds-storage";
 import { sendTaskAgentPrompt, type TaskAgentPromptTransport } from "@/hooks/send-task-agent-prompt";
 import { isNativeClineAgentSelected } from "@/runtime/native-agent";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
@@ -55,7 +56,6 @@ export function useTaskReviewerGate({
 	// Feedback was sent; wait for the agent to start running again before reviewing anew.
 	const awaitingAgentTaskIdsRef = useRef(new Set<string>());
 	const pausedTaskIdsRef = useRef(new Set<string>());
-	const roundsUsedByTaskIdRef = useRef<Record<string, number>>({});
 	// Last agent stop already reviewed per manual task, so one stop gets one review.
 	const reviewedStopByTaskIdRef = useRef<Record<string, string>>({});
 
@@ -67,7 +67,6 @@ export function useTaskReviewerGate({
 		reviewInFlightTaskIdsRef.current.clear();
 		awaitingAgentTaskIdsRef.current.clear();
 		pausedTaskIdsRef.current.clear();
-		roundsUsedByTaskIdRef.current = {};
 		reviewedStopByTaskIdRef.current = {};
 	}, [currentProjectId]);
 
@@ -78,11 +77,11 @@ export function useTaskReviewerGate({
 			}
 			awaitingAgentTaskIdsRef.current.delete(summary.taskId);
 			// The user sent the paused task back to work themselves: give it fresh review rounds.
-			if (pausedTaskIdsRef.current.delete(summary.taskId)) {
-				delete roundsUsedByTaskIdRef.current[summary.taskId];
+			if (pausedTaskIdsRef.current.delete(summary.taskId) && currentProjectId) {
+				setReviewerRounds(currentProjectId, summary.taskId, 0);
 			}
 		}
-	}, [sessions]);
+	}, [currentProjectId, sessions]);
 
 	const reviewer = runtimeProjectConfig?.workflowAgents.reviewer ?? null;
 	const useClineChat = isNativeClineAgentSelected(runtimeProjectConfig?.selectedAgentId ?? null);
@@ -117,7 +116,8 @@ export function useTaskReviewerGate({
 					taskPrompt: card.prompt,
 				});
 				const latest = findCardSelection(boardRef.current, taskId);
-				if (!latest || latest.column.id !== "review") {
+				// Another tab or an earlier reload shares this review and acts on it.
+				if (result.superseded || !latest || latest.column.id !== "review") {
 					return false;
 				}
 				if (!result.ok || !result.verdict) {
@@ -133,7 +133,7 @@ export function useTaskReviewerGate({
 					return false;
 				}
 				if (result.verdict === "approve") {
-					delete roundsUsedByTaskIdRef.current[taskId];
+					setReviewerRounds(currentProjectId, taskId, 0);
 					if (onApprove) {
 						showAppToast({ intent: "success", message: `Reviewer approved "${card.title}".` }, toastKey);
 						return await onApprove();
@@ -149,7 +149,7 @@ export function useTaskReviewerGate({
 					return false;
 				}
 
-				const round = (roundsUsedByTaskIdRef.current[taskId] ?? 0) + 1;
+				const round = getReviewerRounds(currentProjectId, taskId) + 1;
 				if (round > reviewer.maxRounds) {
 					pausedTaskIdsRef.current.add(taskId);
 					showAppToast(
@@ -162,7 +162,7 @@ export function useTaskReviewerGate({
 					);
 					return false;
 				}
-				roundsUsedByTaskIdRef.current[taskId] = round;
+				setReviewerRounds(currentProjectId, taskId, round);
 				const sent = await sendTaskAgentPrompt(
 					{ sendTaskSessionInput, sendTaskChatMessage },
 					{

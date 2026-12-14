@@ -1109,6 +1109,8 @@ export const runtimeTaskReviewResponseSchema = z.object({
 	verdict: runtimeTaskReviewVerdictSchema.nullable(),
 	feedback: z.string(),
 	error: z.string().optional(),
+	/** Another caller shares this review and is the one to act on it. */
+	superseded: z.boolean().optional(),
 });
 export type RuntimeTaskReviewResponse = z.infer<typeof runtimeTaskReviewResponseSchema>;
 

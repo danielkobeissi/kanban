@@ -13,6 +13,7 @@ import type {
 	RuntimeWorkflowStageSettings,
 } from "../core/api-contract";
 import { runStageAgent } from "./run-stage-agent";
+import { createSharedRun } from "./shared-review-run";
 import { collectTaskReviewDiff } from "./task-review-diff";
 import { clearTaskPlan, readTaskPlan, writeTaskPlan } from "./task-workflow-artifacts";
 import {
@@ -110,23 +111,29 @@ export interface ReviewTaskInput {
 	projectRules?: string;
 }
 
+const shareReviewRun = createSharedRun<RuntimeTaskReviewResponse>();
+
 export async function reviewTask(input: ReviewTaskInput): Promise<RuntimeTaskReviewResponse> {
 	const [diff, plan] = await Promise.all([
 		collectTaskReviewDiff(input.cwd, input.baseRef),
 		readTaskPlan(input.workspaceId, input.taskId),
 	]);
-	const output = await runStageAgent({
-		agentId: input.settings.agentId,
-		model: input.settings.model,
-		cwd: input.cwd,
-		prompt: buildReviewerPrompt({
-			taskPrompt: input.taskPrompt,
-			baseRef: input.baseRef,
-			diff,
-			plan,
-			projectRules: input.projectRules,
-		}),
+	const prompt = buildReviewerPrompt({
+		taskPrompt: input.taskPrompt,
+		baseRef: input.baseRef,
+		diff,
+		plan,
+		projectRules: input.projectRules,
 	});
-	const parsed = parseReviewerOutput(output);
-	return { ok: true, verdict: parsed.verdict, feedback: parsed.feedback };
+	// The prompt holds the task and its diff, so only a review of the same change is shared.
+	return await shareReviewRun(`${input.workspaceId}:${input.taskId}:${prompt}`, async () => {
+		const output = await runStageAgent({
+			agentId: input.settings.agentId,
+			model: input.settings.model,
+			cwd: input.cwd,
+			prompt,
+		});
+		const parsed = parseReviewerOutput(output);
+		return { ok: true, verdict: parsed.verdict, feedback: parsed.feedback };
+	});
 }
