@@ -52,6 +52,7 @@ import { isHomeAgentSessionId } from "../core/home-agent-session";
 import { buildTaskRestartPrompt } from "../core/task-session-staleness";
 import { resolveTaskTitle } from "../core/task-title.js";
 import { openInBrowser } from "../server/browser";
+import { startKanbanChat } from "../state/workspace-state";
 import { buildRuntimeConfigResponse, resolveAgentCommand } from "../terminal/agent-registry";
 import type { TerminalSessionManager } from "../terminal/session-manager";
 import type { TaskStateHookService } from "../workflow/task-state-hooks";
@@ -717,6 +718,12 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 				const body = parseTaskChatSendRequest(input);
 				const clineTaskSessionService = await deps.getScopedClineTaskSessionService(workspaceScope);
 				if (isClineClearSlashCommand(body.text)) {
+					if (isHomeAgentSessionId(body.taskId)) {
+						// Read the transcript before it is cleared: its first message names the chat.
+						const messages = await clineTaskSessionService.loadTaskSessionMessages(body.taskId).catch(() => []);
+						const firstMessage = messages.find((message) => message.role === "user")?.content ?? null;
+						await startKanbanChat(workspaceScope.workspacePath, firstMessage).catch(() => undefined);
+					}
 					const summary = await clineTaskSessionService.clearTaskSession(body.taskId);
 					deps.broadcastTaskChatCleared?.(workspaceScope.workspaceId, body.taskId);
 					return {

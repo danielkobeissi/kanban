@@ -461,6 +461,7 @@ export default function App(): ReactElement {
 		workspaceGit,
 		latestTaskChatMessage,
 		taskChatMessagesByTaskId,
+		onOpenTask: setSelectedTaskId,
 	});
 	const { runningShortcutLabel, handleSelectShortcutLabel, handleRunShortcut, handleCreateShortcut } =
 		useShortcutActions({

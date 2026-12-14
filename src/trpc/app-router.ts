@@ -53,6 +53,7 @@ import type {
 	RuntimeGitSyncResponse,
 	RuntimeHookIngestRequest,
 	RuntimeHookIngestResponse,
+	RuntimeKanbanChatsResponse,
 	RuntimeOpenFileRequest,
 	RuntimeOpenFileResponse,
 	RuntimeProjectAddRequest,
@@ -150,6 +151,7 @@ import {
 	runtimeGitSyncResponseSchema,
 	runtimeHookIngestRequestSchema,
 	runtimeHookIngestResponseSchema,
+	runtimeKanbanChatsResponseSchema,
 	runtimeOpenFileRequestSchema,
 	runtimeOpenFileResponseSchema,
 	runtimeProjectAddRequestSchema,
@@ -314,6 +316,8 @@ export interface RuntimeTrpcContext {
 		runUpdateNow: (scope: RuntimeTrpcWorkspaceScope | null) => Promise<RuntimeRunUpdateResponse>;
 	};
 	workspaceApi: {
+		loadKanbanChats: (scope: RuntimeTrpcWorkspaceScope) => Promise<RuntimeKanbanChatsResponse>;
+		startKanbanChat: (scope: RuntimeTrpcWorkspaceScope) => Promise<RuntimeKanbanChatsResponse>;
 		loadGitSummary: (
 			scope: RuntimeTrpcWorkspaceScope,
 			input: RuntimeTaskWorkspaceInfoRequest | null,
@@ -696,6 +700,12 @@ export const runtimeAppRouter = t.router({
 			.query(async ({ ctx, input }) => {
 				return await ctx.workspaceApi.searchFiles(ctx.workspaceScope, input);
 			}),
+		getKanbanChats: workspaceProcedure.output(runtimeKanbanChatsResponseSchema).query(async ({ ctx }) => {
+			return await ctx.workspaceApi.loadKanbanChats(ctx.workspaceScope);
+		}),
+		startKanbanChat: workspaceProcedure.output(runtimeKanbanChatsResponseSchema).mutation(async ({ ctx }) => {
+			return await ctx.workspaceApi.startKanbanChat(ctx.workspaceScope);
+		}),
 		getState: workspaceProcedure.output(runtimeWorkspaceStateResponseSchema).query(async ({ ctx }) => {
 			return await ctx.workspaceApi.loadState(ctx.workspaceScope);
 		}),

@@ -144,6 +144,8 @@ export const runtimeBoardCardSchema = z
 		clineModelId: z.string().optional(),
 		clineReasoningEffort: runtimeLegacyTaskClineReasoningEffortSchema.optional(),
 		baseRef: z.string(),
+		/** The Kanban Agent chat this task was created in; set by the server. */
+		chatId: z.string().optional(),
 		createdAt: z.number(),
 		updatedAt: z.number(),
 	})
@@ -1103,6 +1105,18 @@ export type RuntimeTaskReviewRequest = z.infer<typeof runtimeTaskReviewRequestSc
 
 export const runtimeTaskReviewVerdictSchema = z.enum(["approve", "changes_requested"]);
 export type RuntimeTaskReviewVerdict = z.infer<typeof runtimeTaskReviewVerdictSchema>;
+
+export const runtimeKanbanChatSchema = z.object({
+	id: z.string(),
+	title: z.string().nullable(),
+	createdAt: z.number(),
+	isActive: z.boolean(),
+	tasks: z.array(z.object({ id: z.string(), title: z.string(), columnId: runtimeBoardColumnIdSchema })),
+});
+export type RuntimeKanbanChat = z.infer<typeof runtimeKanbanChatSchema>;
+
+export const runtimeKanbanChatsResponseSchema = z.object({ chats: z.array(runtimeKanbanChatSchema) });
+export type RuntimeKanbanChatsResponse = z.infer<typeof runtimeKanbanChatsResponseSchema>;
 
 export const runtimeTaskReviewResponseSchema = z.object({
 	ok: z.boolean(),

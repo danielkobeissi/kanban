@@ -8,6 +8,7 @@ import {
 	type RuntimeBoardColumnId,
 	type RuntimeBoardData,
 	type RuntimeGitRepositoryInfo,
+	type RuntimeKanbanChat,
 	type RuntimeTaskSessionSummary,
 	type RuntimeWorkspaceStateResponse,
 	type RuntimeWorkspaceStateSaveRequest,
@@ -18,6 +19,14 @@ import {
 import { updateTaskDependencies } from "../core/task-board-mutations";
 import { type LockRequest, lockedFileSystem } from "../fs/locked-file-system";
 import { runGit } from "../workspace/git-utils";
+import {
+	assignTasksToChat,
+	EMPTY_KANBAN_CHATS,
+	type KanbanChatsFile,
+	kanbanChatsFileSchema,
+	listKanbanChats,
+	startNextChat,
+} from "./kanban-chats";
 
 const RUNTIME_HOME_PARENT_DIR = ".cline";
 const RUNTIME_HOME_DIR = "kanban";
@@ -27,6 +36,7 @@ const INDEX_FILENAME = "index.json";
 const BOARD_FILENAME = "board.json";
 const SESSIONS_FILENAME = "sessions.json";
 const META_FILENAME = "meta.json";
+const CHATS_FILENAME = "chats.json";
 const INDEX_VERSION = 1;
 const WORKSPACE_ID_COLLISION_SUFFIX_LENGTH = 4;
 
@@ -307,6 +317,53 @@ async function readWorkspaceSessions(workspaceId: string): Promise<Record<string
 	const sessionsPath = getWorkspaceSessionsPath(workspaceId);
 	const rawSessions = await readJsonFile(sessionsPath);
 	return parsePersistedStateFile(sessionsPath, SESSIONS_FILENAME, rawSessions, workspaceSessionsSchema, {});
+}
+
+// Chat grouping is a convenience: an unreadable file starts a new one rather than blocking saves.
+async function readKanbanChats(workspaceId: string): Promise<KanbanChatsFile> {
+	try {
+		const raw = await readJsonFile(join(getWorkspaceDirectoryPath(workspaceId), CHATS_FILENAME));
+		const parsed = kanbanChatsFileSchema.safeParse(raw);
+		return parsed.success ? parsed.data : EMPTY_KANBAN_CHATS;
+	} catch {
+		return EMPTY_KANBAN_CHATS;
+	}
+}
+
+async function writeKanbanChats(workspaceId: string, file: KanbanChatsFile): Promise<void> {
+	await lockedFileSystem.writeJsonFileAtomic(join(getWorkspaceDirectoryPath(workspaceId), CHATS_FILENAME), file, {
+		lock: null,
+	});
+}
+
+/** Puts the board's new tasks in the current chat. Call with the workspace directory lock held. */
+async function assignBoardToChats(
+	workspaceId: string,
+	previous: RuntimeBoardData,
+	next: RuntimeBoardData,
+): Promise<RuntimeBoardData> {
+	const chats = await readKanbanChats(workspaceId);
+	const assigned = assignTasksToChat(previous, next, chats);
+	if (assigned.file !== chats) {
+		await writeKanbanChats(workspaceId, assigned.file);
+	}
+	return assigned.board;
+}
+
+export async function loadKanbanChats(cwd: string): Promise<RuntimeKanbanChat[]> {
+	const context = await loadWorkspaceContext(cwd);
+	const board = await readWorkspaceBoard(context.workspaceId);
+	return listKanbanChats(board, await readKanbanChats(context.workspaceId));
+}
+
+/** `previousTitle` names the chat being left, usually its first message. */
+export async function startKanbanChat(cwd: string, previousTitle: string | null): Promise<void> {
+	const context = await loadWorkspaceContext(cwd);
+	await lockedFileSystem.withLock(getWorkspaceDirectoryLockRequest(context.workspaceId), async () => {
+		const board = await readWorkspaceBoard(context.workspaceId);
+		const chats = await readKanbanChats(context.workspaceId);
+		await writeKanbanChats(context.workspaceId, startNextChat(board, chats, previousTitle));
+	});
 }
 
 async function readWorkspaceMeta(workspaceId: string): Promise<WorkspaceStateMeta> {
@@ -672,7 +729,11 @@ export async function saveWorkspaceState(
 		) {
 			throw new WorkspaceStateConflictError(expectedRevision, currentMeta.revision);
 		}
-		const board = parsedPayload.board;
+		const board = await assignBoardToChats(
+			context.workspaceId,
+			await readWorkspaceBoard(context.workspaceId),
+			parsedPayload.board,
+		);
 		const sessions = parsedPayload.sessions;
 		const nextRevision = currentMeta.revision + 1;
 		const nextMeta: WorkspaceStateMeta = {
@@ -727,7 +788,7 @@ export async function mutateWorkspaceState<T>(
 			};
 		}
 
-		const nextBoard = mutation.board;
+		const nextBoard = await assignBoardToChats(context.workspaceId, currentBoard, mutation.board);
 		const nextSessions = mutation.sessions ?? currentSessions;
 		const nextRevision = currentMeta.revision + 1;
 		const nextMeta: WorkspaceStateMeta = {

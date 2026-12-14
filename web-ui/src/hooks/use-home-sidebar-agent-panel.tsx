@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { AgentTerminalPanel } from "@/components/detail-panels/agent-terminal-panel";
 import { ClineAgentChatPanel } from "@/components/detail-panels/cline-agent-chat-panel";
+import { KanbanChatToolbar } from "@/components/kanban-chats/kanban-chat-toolbar";
 import { Spinner } from "@/components/ui/spinner";
 import { createIdleTaskSession } from "@/hooks/app-utils";
 import { selectNewestTaskSessionSummary } from "@/hooks/home-sidebar-agent-panel-session-summary";
@@ -32,6 +33,7 @@ interface UseHomeSidebarAgentPanelInput {
 	workspaceGit: RuntimeGitRepositoryInfo | null;
 	latestTaskChatMessage: RuntimeStateStreamTaskChatMessage | null;
 	taskChatMessagesByTaskId: Record<string, RuntimeTaskChatMessage[]>;
+	onOpenTask: (taskId: string) => void;
 }
 
 async function stopHomeSidebarTaskSession(workspaceId: string, taskId: string): Promise<void> {
@@ -53,6 +55,7 @@ export function useHomeSidebarAgentPanel({
 	workspaceGit,
 	latestTaskChatMessage,
 	taskChatMessagesByTaskId,
+	onOpenTask,
 }: UseHomeSidebarAgentPanelInput): ReactElement | null {
 	const isMobile = useIsMobile();
 	const terminalThemeColors = useTerminalThemeColors();
@@ -139,6 +142,28 @@ export function useHomeSidebarAgentPanel({
 		[cancelTaskChatTurn],
 	);
 
+	const handleNewChat = useCallback(async () => {
+		if (!currentProjectId || !taskId) {
+			return;
+		}
+		if (panelMode === "chat") {
+			// The runtime starts the new chat when it clears the Cline conversation.
+			const result = await sendTaskChatMessage(taskId, "/clear");
+			if (!result.ok) {
+				throw new Error(result.message ?? "Could not clear the conversation.");
+			}
+			return;
+		}
+		const client = getRuntimeTrpcClient(currentProjectId);
+		await client.workspace.startKanbanChat.mutate();
+		// Codex calls its "new conversation" command /new; the other CLIs use /clear.
+		const command = runtimeProjectConfig?.selectedAgentId === "codex" ? "/new" : "/clear";
+		await client.runtime.sendTaskSessionInput.mutate({ taskId, text: command });
+		// Sent apart from the command, or the CLI reads both as one paste and does not run it.
+		await new Promise((resolve) => window.setTimeout(resolve, 200));
+		await client.runtime.sendTaskSessionInput.mutate({ taskId, text: "\r" });
+	}, [currentProjectId, panelMode, runtimeProjectConfig?.selectedAgentId, sendTaskChatMessage, taskId]);
+
 	if (hasNoProjects || !currentProjectId) {
 		return null;
 	}
@@ -151,8 +176,16 @@ export function useHomeSidebarAgentPanel({
 		);
 	}
 
+	// The Kanban Agent's surface, with its chat history and "New chat" above it.
+	const withChatToolbar = (panel: ReactElement) => (
+		<div className="flex min-h-0 w-full flex-1 flex-col gap-1">
+			<KanbanChatToolbar workspaceId={currentProjectId} onNewChat={handleNewChat} onOpenTask={onOpenTask} />
+			{panel}
+		</div>
+	);
+
 	if (panelMode === "chat" && taskId) {
-		return (
+		return withChatToolbar(
 			<ClineAgentChatPanel
 				key={taskId}
 				taskId={taskId}
@@ -167,12 +200,12 @@ export function useHomeSidebarAgentPanel({
 				incomingMessage={latestHomeTaskChatMessage}
 				incomingMessages={homeTaskChatMessages}
 				composerPlaceholder="Ask Cline to add, edit, start, or link tasks"
-			/>
+			/>,
 		);
 	}
 
 	if (panelMode === "terminal" && taskId) {
-		return (
+		return withChatToolbar(
 			<AgentTerminalPanel
 				key={taskId}
 				taskId={taskId}
@@ -184,7 +217,7 @@ export function useHomeSidebarAgentPanel({
 				panelBackgroundColor="var(--color-surface-1)"
 				terminalBackgroundColor={terminalThemeColors.surfaceRaised}
 				cursorColor={terminalThemeColors.textPrimary}
-			/>
+			/>,
 		);
 	}
 

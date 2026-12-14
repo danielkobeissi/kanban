@@ -18,7 +18,12 @@ import {
 	parseWorktreeDeleteRequest,
 	parseWorktreeEnsureRequest,
 } from "../core/api-validation";
-import { saveWorkspaceState, WorkspaceStateConflictError } from "../state/workspace-state";
+import {
+	loadKanbanChats,
+	saveWorkspaceState,
+	startKanbanChat,
+	WorkspaceStateConflictError,
+} from "../state/workspace-state";
 import type { TerminalSessionManager } from "../terminal/session-manager";
 import { columnToTaskState, type TaskStateHookService } from "../workflow/task-state-hooks";
 import {
@@ -412,6 +417,13 @@ export function createWorkspaceApi(deps: CreateWorkspaceApiDependencies): Runtim
 				query,
 				files,
 			} satisfies RuntimeWorkspaceFileSearchResponse;
+		},
+		loadKanbanChats: async (workspaceScope) => ({
+			chats: await loadKanbanChats(workspaceScope.workspacePath),
+		}),
+		startKanbanChat: async (workspaceScope) => {
+			await startKanbanChat(workspaceScope.workspacePath, null);
+			return { chats: await loadKanbanChats(workspaceScope.workspacePath) };
 		},
 		loadState: async (workspaceScope) => {
 			const snapshot = await deps.buildWorkspaceStateSnapshot(
