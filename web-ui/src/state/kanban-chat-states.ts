@@ -1,4 +1,5 @@
 import { parseHomeAgentSessionId } from "@runtime-home-agent-session";
+import { EARLIER_TASKS_CHAT_ID } from "@runtime-task-state";
 
 import type { RuntimeKanbanChat, RuntimeTaskSessionSummary } from "@/runtime/types";
 
@@ -16,7 +17,10 @@ export function getKanbanChatStates(
 		if (!session || session.workspaceId !== workspaceId) {
 			continue;
 		}
-		const chat = chats.find((candidate) => candidate.sessionChatId === session.chatId);
+		// "Earlier tasks" has no agent, though like the shared session it has no chat id in one.
+		const chat = chats.find(
+			(candidate) => candidate.id !== EARLIER_TASKS_CHAT_ID && candidate.sessionChatId === session.chatId,
+		);
 		if (!chat) {
 			continue;
 		}

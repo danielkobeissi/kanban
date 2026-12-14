@@ -1,3 +1,4 @@
+import { EARLIER_TASKS_CHAT_ID } from "@runtime-task-state";
 import { BookOpen, MessagesSquare } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -16,7 +17,10 @@ function describeChat(chat: RuntimeKanbanChat): string {
 		: chat.createdAt > 0
 			? new Date(chat.createdAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
 			: "";
-	return [when, `${chat.tasks.length} ${chat.tasks.length === 1 ? "task" : "tasks"}`].filter(Boolean).join(" · ");
+	const tasks = `${chat.tasks.length} ${chat.tasks.length === 1 ? "task" : "tasks"}`;
+	// Picking it only filters the board, so say so: the agent stays on its chat.
+	const scope = chat.id === EARLIER_TASKS_CHAT_ID ? "Board only, the agent stays on the current chat" : "";
+	return [when, tasks, scope].filter(Boolean).join(" · ");
 }
 
 export function KanbanChatHistoryDialog({

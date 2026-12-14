@@ -181,7 +181,7 @@ export function listKanbanChats(board: RuntimeBoardData, file: KanbanChatsFile):
 		const tasks = toTasks((chatId) => chatId === chat.id);
 		return {
 			id: chat.id,
-			title: chat.title ?? tasks[0]?.title ?? null,
+			title: chat.title ?? tasks[0]?.title ?? (chat.sharedSession ? "Earlier conversation" : null),
 			createdAt: chat.createdAt,
 			isActive: chat.id === file.activeChatId,
 			hasMessages: chat.hasMessages === true,
@@ -203,5 +203,11 @@ export function listKanbanChats(board: RuntimeBoardData, file: KanbanChatsFile):
 			tasks: earlier,
 		});
 	}
-	return chats.filter((chat) => chat.isActive || chat.hasMessages || chat.hasConversation || chat.tasks.length > 0);
+	// The shared session holds the conversation from before chats had their own, which nothing records,
+	// so its chat is always listed.
+	const sharedChatId = file.chats.find((chat) => chat.sharedSession)?.id;
+	return chats.filter(
+		(chat) =>
+			chat.id === sharedChatId || chat.isActive || chat.hasMessages || chat.hasConversation || chat.tasks.length > 0,
+	);
 }

@@ -105,6 +105,20 @@ describe("kanban chats", () => {
 		expect(listKanbanChats(first.board, next).map((chat) => chat.sessionChatId)).toEqual([next.activeChatId, null]);
 	});
 
+	it("still lists the shared session's chat after leaving it, though nothing was recorded in it", () => {
+		const start = adoptSharedSession(startNextChat(board(), EMPTY_KANBAN_CHATS, [], 10, true).file);
+		const next = startNextChat(board(), start, [], 20, false).file;
+		const other = {
+			...next,
+			activeChatId: "other",
+			chats: [...start.chats, { id: "other", title: "x", createdAt: 30 }],
+		};
+
+		const shared = listKanbanChats(board(), other).find((chat) => chat.sessionChatId === null);
+		expect(shared?.id).toBe(start.activeChatId);
+		expect(shared?.title).toBe("Earlier conversation");
+	});
+
 	it("lists a chat whose agent is in use, and switches back to it", () => {
 		const first = assignTasksToChat(board(), board(card("a")), EMPTY_KANBAN_CHATS, 10);
 		const second = startNextChat(first.board, first.file, [], 20).file;
