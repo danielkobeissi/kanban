@@ -24,6 +24,7 @@ import { runGit } from "../workspace/git-utils";
 import {
 	assignTasksToChat,
 	EMPTY_KANBAN_CHATS,
+	ensureActiveChat,
 	type KanbanChatsFile,
 	kanbanChatsFileSchema,
 	listKanbanChats,
@@ -354,8 +355,15 @@ async function assignBoardToChats(
 
 export async function loadKanbanChats(cwd: string): Promise<RuntimeKanbanChat[]> {
 	const context = await loadWorkspaceContext(cwd);
-	const board = await readWorkspaceBoard(context.workspaceId);
-	return listKanbanChats(board, await readKanbanChats(context.workspaceId));
+	const chats = await lockedFileSystem.withLock(getWorkspaceDirectoryLockRequest(context.workspaceId), async () => {
+		const stored = await readKanbanChats(context.workspaceId);
+		const current = ensureActiveChat(stored);
+		if (current !== stored) {
+			await writeKanbanChats(context.workspaceId, current);
+		}
+		return current;
+	});
+	return listKanbanChats(await readWorkspaceBoard(context.workspaceId), chats);
 }
 
 function getKanbanChatTranscriptPath(workspaceId: string, chatId: string): string {

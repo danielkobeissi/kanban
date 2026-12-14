@@ -56,6 +56,7 @@ export interface UseRuntimeStateStreamResult {
 	latestTaskReadyForReview: RuntimeStateStreamTaskReadyForReviewMessage | null;
 	latestMcpAuthStatuses: RuntimeClineMcpServerAuthStatus[] | null;
 	clineSessionContextVersion: number;
+	taskChatClearedVersion: number;
 	streamError: string | null;
 	isRuntimeDisconnected: boolean;
 	hasReceivedSnapshot: boolean;
@@ -71,6 +72,7 @@ interface RuntimeStateStreamStore {
 	latestTaskReadyForReview: RuntimeStateStreamTaskReadyForReviewMessage | null;
 	latestMcpAuthStatuses: RuntimeClineMcpServerAuthStatus[] | null;
 	clineSessionContextVersion: number;
+	taskChatClearedVersion: number;
 	streamError: string | null;
 	isRuntimeDisconnected: boolean;
 	hasReceivedSnapshot: boolean;
@@ -107,6 +109,7 @@ function createInitialRuntimeStateStreamStore(requestedWorkspaceId: string | nul
 		latestTaskReadyForReview: null,
 		latestMcpAuthStatuses: null,
 		clineSessionContextVersion: 0,
+		taskChatClearedVersion: 0,
 		streamError: null,
 		isRuntimeDisconnected: false,
 		hasReceivedSnapshot: false,
@@ -162,6 +165,7 @@ function runtimeStateStreamReducer(
 			hasReceivedSnapshot: false,
 			latestMcpAuthStatuses: state.latestMcpAuthStatuses,
 			clineSessionContextVersion: state.clineSessionContextVersion,
+			taskChatClearedVersion: state.taskChatClearedVersion,
 		};
 	}
 	if (action.type === "stream_connected") {
@@ -191,6 +195,7 @@ function runtimeStateStreamReducer(
 			latestTaskReadyForReview: state.latestTaskReadyForReview,
 			latestMcpAuthStatuses: state.latestMcpAuthStatuses,
 			clineSessionContextVersion: action.payload.clineSessionContextVersion,
+			taskChatClearedVersion: state.taskChatClearedVersion,
 			streamError: null,
 			isRuntimeDisconnected: false,
 			hasReceivedSnapshot: true,
@@ -225,6 +230,7 @@ function runtimeStateStreamReducer(
 		return {
 			...state,
 			latestTaskChatMessage: null,
+			taskChatClearedVersion: state.taskChatClearedVersion + 1,
 			taskChatMessagesByTaskId: {
 				...state.taskChatMessagesByTaskId,
 				[action.payload.taskId]: [],
@@ -511,6 +517,7 @@ export function useRuntimeStateStream(requestedWorkspaceId: string | null): UseR
 		latestTaskReadyForReview: state.latestTaskReadyForReview,
 		latestMcpAuthStatuses: state.latestMcpAuthStatuses,
 		clineSessionContextVersion: state.clineSessionContextVersion,
+		taskChatClearedVersion: state.taskChatClearedVersion,
 		streamError: state.streamError,
 		isRuntimeDisconnected: state.isRuntimeDisconnected,
 		hasReceivedSnapshot: state.hasReceivedSnapshot,

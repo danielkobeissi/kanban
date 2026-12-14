@@ -22,7 +22,12 @@ export interface RuntimeCreateTaskInput {
 	agentId?: RuntimeAgentId;
 	clineSettings?: RuntimeTaskClineSettings;
 	baseRef: string;
+	/** The chat being viewed when the task is created from the board. */
+	chatId?: string;
 }
+
+/** Tasks made before Kanban Agent chats existed. */
+export const EARLIER_TASKS_CHAT_ID = "earlier";
 
 export interface RuntimeUpdateTaskInput {
 	title?: string;
@@ -310,6 +315,7 @@ export function addTaskToColumn(
 		...(input.agentId ? { agentId: input.agentId } : {}),
 		...(input.clineSettings !== undefined ? { clineSettings: cloneTaskClineSettings(input.clineSettings) } : {}),
 		baseRef,
+		...(input.chatId ? { chatId: input.chatId } : {}),
 		createdAt: now,
 		updatedAt: now,
 	};

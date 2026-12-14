@@ -13,6 +13,7 @@ import { selectNewestTaskSessionSummary } from "@/hooks/home-sidebar-agent-panel
 import { useClineChatRuntimeActions } from "@/hooks/use-cline-chat-runtime-actions";
 import { useHomeAgentSession } from "@/hooks/use-home-agent-session";
 import { useIsMobile } from "@/hooks/use-is-mobile";
+import type { KanbanChatBoard } from "@/hooks/use-kanban-chat-board";
 import { selectLatestTaskChatMessageForTask } from "@/runtime/native-agent";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
 import type {
@@ -33,7 +34,7 @@ interface UseHomeSidebarAgentPanelInput {
 	workspaceGit: RuntimeGitRepositoryInfo | null;
 	latestTaskChatMessage: RuntimeStateStreamTaskChatMessage | null;
 	taskChatMessagesByTaskId: Record<string, RuntimeTaskChatMessage[]>;
-	onOpenTask: (taskId: string) => void;
+	chatBoard: KanbanChatBoard;
 }
 
 async function stopHomeSidebarTaskSession(workspaceId: string, taskId: string): Promise<void> {
@@ -55,7 +56,7 @@ export function useHomeSidebarAgentPanel({
 	workspaceGit,
 	latestTaskChatMessage,
 	taskChatMessagesByTaskId,
-	onOpenTask,
+	chatBoard,
 }: UseHomeSidebarAgentPanelInput): ReactElement | null {
 	const isMobile = useIsMobile();
 	const terminalThemeColors = useTerminalThemeColors();
@@ -179,7 +180,7 @@ export function useHomeSidebarAgentPanel({
 	// The Kanban Agent's surface, with its chat history and "New chat" above it.
 	const withChatToolbar = (panel: ReactElement) => (
 		<div className="flex min-h-0 w-full flex-1 flex-col gap-1">
-			<KanbanChatToolbar workspaceId={currentProjectId} onNewChat={handleNewChat} onOpenTask={onOpenTask} />
+			<KanbanChatToolbar workspaceId={currentProjectId} onNewChat={handleNewChat} chatBoard={chatBoard} />
 			{panel}
 		</div>
 	);

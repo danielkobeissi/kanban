@@ -47,6 +47,8 @@ export interface BoardCard {
 	agentId?: RuntimeAgentId;
 	clineSettings?: RuntimeTaskClineSettings;
 	baseRef: string;
+	/** The Kanban Agent chat this task belongs to. */
+	chatId?: string;
 	createdAt: number;
 	updatedAt: number;
 }

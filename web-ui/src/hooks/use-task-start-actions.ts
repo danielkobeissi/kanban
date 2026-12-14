@@ -6,6 +6,8 @@ import type { BoardData } from "@/types";
 
 interface UseTaskStartActionsInput {
 	board: BoardData;
+	/** The board as shown; "start all" acts on it alone. */
+	startAllBoard?: BoardData;
 	handleCreateTask: (options?: { keepDialogOpen?: boolean }) => string | null;
 	handleCreateTasks: (prompts: string[], options?: { keepDialogOpen?: boolean }) => string[];
 	handleStartTask: (taskId: string) => void;
@@ -51,6 +53,7 @@ export function getStartableBacklogTaskIds(board: BoardData): string[] {
 
 export function useTaskStartActions({
 	board,
+	startAllBoard,
 	handleCreateTask,
 	handleCreateTasks,
 	handleStartTask,
@@ -96,13 +99,13 @@ export function useTaskStartActions({
 	);
 
 	const handleStartAllBacklogTasksFromBoard = useCallback(() => {
-		const backlogTaskIds = getStartableBacklogTaskIds(board);
+		const backlogTaskIds = getStartableBacklogTaskIds(startAllBoard ?? board);
 
 		if (backlogTaskIds.length === 0) {
 			return;
 		}
 		startBacklogTasks(backlogTaskIds);
-	}, [board, startBacklogTasks]);
+	}, [board, startAllBoard, startBacklogTasks]);
 
 	const handleCreateAndStartTask = useCallback(
 		(options?: { keepDialogOpen?: boolean }): string | null => {

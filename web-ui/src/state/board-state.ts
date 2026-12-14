@@ -28,6 +28,7 @@ export interface TaskDraft {
 	agentId?: RuntimeAgentId;
 	clineSettings?: RuntimeTaskClineSettings;
 	baseRef: string;
+	chatId?: string;
 }
 
 export interface TaskMoveEvent {
@@ -162,6 +163,7 @@ function normalizeCard(rawCard: unknown): BoardCard | null {
 		clineProviderId?: unknown;
 		clineModelId?: unknown;
 		clineReasoningEffort?: unknown;
+		chatId?: unknown;
 		createdAt?: unknown;
 		updatedAt?: unknown;
 	};
@@ -199,6 +201,7 @@ function normalizeCard(rawCard: unknown): BoardCard | null {
 		baseRef,
 		...(typeof card.agentId === "string" && card.agentId ? { agentId: card.agentId as RuntimeAgentId } : {}),
 		...(clineSettings !== undefined ? { clineSettings } : {}),
+		...(typeof card.chatId === "string" && card.chatId ? { chatId: card.chatId } : {}),
 		createdAt: typeof card.createdAt === "number" ? card.createdAt : now,
 		updatedAt: typeof card.updatedAt === "number" ? card.updatedAt : now,
 	};
@@ -347,6 +350,7 @@ export function addTaskToColumnWithResult(
 			agentId: draft.agentId,
 			clineSettings: draft.clineSettings,
 			baseRef: draft.baseRef,
+			chatId: draft.chatId,
 		},
 		createBrowserUuid,
 	);
@@ -691,14 +695,19 @@ export function removeTask(board: BoardData, taskId: string): { board: BoardData
 export function clearColumnTasks(
 	board: BoardData,
 	columnId: BoardColumnId,
+	onlyTaskIds?: ReadonlySet<string>,
 ): { board: BoardData; clearedTaskIds: string[] } {
-	const targetColumn = board.columns.find((column) => column.id === columnId);
-	if (!targetColumn || targetColumn.cards.length === 0) {
+	const isCleared = (card: BoardCard) => !onlyTaskIds || onlyTaskIds.has(card.id);
+	const clearedTaskIds = (board.columns.find((column) => column.id === columnId)?.cards ?? [])
+		.filter(isCleared)
+		.map((card) => card.id);
+	if (clearedTaskIds.length === 0) {
 		return { board, clearedTaskIds: [] };
 	}
 
-	const clearedTaskIds = targetColumn.cards.map((card) => card.id);
-	const columns = board.columns.map((column) => (column.id === columnId ? { ...column, cards: [] } : column));
+	const columns = board.columns.map((column) =>
+		column.id === columnId ? { ...column, cards: column.cards.filter((card) => !isCleared(card)) } : column,
+	);
 	const boardWithUpdatedColumns = withUpdatedColumns(board, columns);
 
 	return {

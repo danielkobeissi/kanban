@@ -13,6 +13,7 @@ import { DebugDialog } from "@/components/debug-dialog";
 import { AgentTerminalPanel } from "@/components/detail-panels/agent-terminal-panel";
 import { GitHistoryView } from "@/components/git-history-view";
 import { KanbanBoard } from "@/components/kanban-board";
+import { KanbanChatBoardBanner } from "@/components/kanban-chats/kanban-chat-board-banner";
 import { ProjectNavigationPanel } from "@/components/project-navigation-panel";
 import { RuntimeSettingsDialog, type RuntimeSettingsSection } from "@/components/runtime-settings-dialog";
 import { StaleTaskRestartProvider } from "@/components/stale-task-restart-context";
@@ -44,6 +45,7 @@ import { useFeaturebaseFeedbackWidget } from "@/hooks/use-featurebase-feedback-w
 import { useGitActions } from "@/hooks/use-git-actions";
 import { useHomeSidebarAgentPanel } from "@/hooks/use-home-sidebar-agent-panel";
 import { useKanbanAccessGate } from "@/hooks/use-kanban-access-gate";
+import { useKanbanChatBoard } from "@/hooks/use-kanban-chat-board";
 import { useOpenWorkspace } from "@/hooks/use-open-workspace";
 import { parseRemovedProjectPathFromStreamError, useProjectNavigation } from "@/hooks/use-project-navigation";
 import { useProjectUiState } from "@/hooks/use-project-ui-state";
@@ -111,6 +113,7 @@ export default function App(): ReactElement {
 		latestTaskReadyForReview,
 		latestMcpAuthStatuses,
 		clineSessionContextVersion,
+		taskChatClearedVersion,
 		streamError,
 		isRuntimeDisconnected,
 		hasReceivedSnapshot,
@@ -253,6 +256,11 @@ export default function App(): ReactElement {
 		resetWorkspaceMetadataStore();
 	}, [isProjectSwitching]);
 
+	const chatBoard = useKanbanChatBoard({
+		workspaceId: currentProjectId,
+		board,
+		chatClearedVersion: taskChatClearedVersion,
+	});
 	const {
 		displayedProjects,
 		navigationProjectPath,
@@ -337,6 +345,7 @@ export default function App(): ReactElement {
 		handleCreateTasks,
 		resetTaskEditorState,
 	} = useTaskEditor({
+		newTaskChatId: chatBoard.newTaskChatId,
 		board,
 		setBoard,
 		currentProjectId,
@@ -461,7 +470,7 @@ export default function App(): ReactElement {
 		workspaceGit,
 		latestTaskChatMessage,
 		taskChatMessagesByTaskId,
-		onOpenTask: setSelectedTaskId,
+		chatBoard,
 	});
 	const { runningShortcutLabel, handleSelectShortcutLabel, handleRunShortcut, handleCreateShortcut } =
 		useShortcutActions({
@@ -603,6 +612,7 @@ export default function App(): ReactElement {
 		trashTaskCount,
 		trackManualCommit,
 	} = useBoardInteractions({
+		visibleTaskIds: chatBoard.visibleTaskIds,
 		board,
 		setBoard,
 		sessions,
@@ -648,6 +658,7 @@ export default function App(): ReactElement {
 		handleStartTaskFromBoard,
 		handleStartAllBacklogTasksFromBoard,
 	} = useTaskStartActions({
+		startAllBoard: chatBoard.visibleBoard,
 		board,
 		handleCreateTask,
 		handleCreateTasks,
@@ -974,38 +985,41 @@ export default function App(): ReactElement {
 													isDiscardWorkingChangesPending={isDiscardingHomeWorkingChanges}
 												/>
 											) : (
-												<KanbanBoard
-													data={board}
-													taskSessions={sessions}
-													workspacePath={workspacePath}
-													onCardSelect={handleCardSelect}
-													onCreateTask={handleOpenCreateTask}
-													onStartTask={handleStartTaskFromBoard}
-													onStartAllTasks={handleStartAllBacklogTasksFromBoard}
-													onClearTrash={handleOpenClearTrash}
-													editingTaskId={editingTaskId}
-													inlineTaskEditor={inlineTaskEditor}
-													onEditTask={handleOpenEditTask}
-													onSaveTaskTitle={handleSaveTaskTitle}
-													onCommitTask={handleCommitTaskAndMoveToDone}
-													onOpenPrTask={handleOpenPrTask}
-													onCancelAutomaticTaskAction={handleCancelAutomaticTaskAction}
-													commitTaskLoadingById={commitTaskLoadingById}
-													openPrTaskLoadingById={openPrTaskLoadingById}
-													moveToTrashLoadingById={moveToTrashLoadingById}
-													onMoveToTrashTask={handleMoveReviewCardToTrash}
-													onRestoreFromTrashTask={handleRestoreTaskFromTrash}
-													dependencies={board.dependencies}
-													onCreateDependency={handleCreateDependency}
-													onDeleteDependency={handleDeleteDependency}
-													onRequestProgrammaticCardMoveReady={
-														selectedCard ? undefined : handleProgrammaticCardMoveReady
-													}
-													onDragEnd={handleDragEnd}
-													defaultClineModelId={
-														runtimeProjectConfig?.clineProviderSettings?.modelId ?? null
-													}
-												/>
+												<div className="flex flex-1 flex-col min-h-0 min-w-0">
+													<KanbanChatBoardBanner chatBoard={chatBoard} />
+													<KanbanBoard
+														data={chatBoard.visibleBoard}
+														taskSessions={sessions}
+														workspacePath={workspacePath}
+														onCardSelect={handleCardSelect}
+														onCreateTask={handleOpenCreateTask}
+														onStartTask={handleStartTaskFromBoard}
+														onStartAllTasks={handleStartAllBacklogTasksFromBoard}
+														onClearTrash={handleOpenClearTrash}
+														editingTaskId={editingTaskId}
+														inlineTaskEditor={inlineTaskEditor}
+														onEditTask={handleOpenEditTask}
+														onSaveTaskTitle={handleSaveTaskTitle}
+														onCommitTask={handleCommitTaskAndMoveToDone}
+														onOpenPrTask={handleOpenPrTask}
+														onCancelAutomaticTaskAction={handleCancelAutomaticTaskAction}
+														commitTaskLoadingById={commitTaskLoadingById}
+														openPrTaskLoadingById={openPrTaskLoadingById}
+														moveToTrashLoadingById={moveToTrashLoadingById}
+														onMoveToTrashTask={handleMoveReviewCardToTrash}
+														onRestoreFromTrashTask={handleRestoreTaskFromTrash}
+														dependencies={chatBoard.visibleBoard.dependencies}
+														onCreateDependency={handleCreateDependency}
+														onDeleteDependency={handleDeleteDependency}
+														onRequestProgrammaticCardMoveReady={
+															selectedCard ? undefined : handleProgrammaticCardMoveReady
+														}
+														onDragEnd={handleDragEnd}
+														defaultClineModelId={
+															runtimeProjectConfig?.clineProviderSettings?.modelId ?? null
+														}
+													/>
+												</div>
 											)}
 										</div>
 										{showHomeBottomTerminal ? (
@@ -1054,7 +1068,14 @@ export default function App(): ReactElement {
 							{selectedCard && detailSession ? (
 								<div className="absolute inset-0 flex min-h-0 min-w-0">
 									<CardDetailView
-										selection={selectedCard}
+										selection={{
+											...selectedCard,
+											column:
+												chatBoard.visibleBoard.columns.find(
+													(column) => column.id === selectedCard.column.id,
+												) ?? selectedCard.column,
+											allColumns: chatBoard.visibleBoard.columns,
+										}}
 										currentProjectId={currentProjectId}
 										workspacePath={workspacePath}
 										selectedAgentId={runtimeProjectConfig?.selectedAgentId ?? null}

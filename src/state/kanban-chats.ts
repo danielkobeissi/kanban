@@ -1,8 +1,8 @@
 // The Kanban Agent conversations of one project, and which one each task belongs to. A task joins the
 // chat that is current when it is first saved, whether the agent, the CLI or the board created it.
 import { z } from "zod";
-
 import type { RuntimeBoardData, RuntimeKanbanChat, RuntimeKanbanChatMessage } from "../core/api-contract";
+import { EARLIER_TASKS_CHAT_ID } from "../core/task-board-mutations";
 
 export const kanbanChatsFileSchema = z.object({
 	activeChatId: z.string().nullable(),
@@ -20,9 +20,6 @@ export type KanbanChatsFile = z.infer<typeof kanbanChatsFileSchema>;
 
 export const EMPTY_KANBAN_CHATS: KanbanChatsFile = { activeChatId: null, chats: [] };
 
-/** Tasks made before chats existed. */
-export const EARLIER_TASKS_CHAT_ID = "earlier";
-
 const MAX_CHAT_TITLE_LENGTH = 80;
 
 function createChatId(now: number): string {
@@ -34,9 +31,18 @@ function toTitle(value: string | null | undefined): string | null {
 	return firstLine ? firstLine.slice(0, MAX_CHAT_TITLE_LENGTH) : null;
 }
 
+/** Makes sure there is a current chat for the board and new tasks to belong to. */
+export function ensureActiveChat(file: KanbanChatsFile, now: number = Date.now()): KanbanChatsFile {
+	if (file.activeChatId) {
+		return file;
+	}
+	const id = createChatId(now);
+	return { activeChatId: id, chats: [...file.chats, { id, title: null, createdAt: now }] };
+}
+
 /**
- * Gives every new card of `next` the active chat, creating one if there is none. A card that was
- * already on the board keeps the chat it had, even when the saved copy no longer carries it.
+ * Gives every new card of `next` a chat: the one it names (the chat viewed on the board), else the
+ * active one. A card already on the board keeps its chat, even when the saved copy lacks it.
  */
 export function assignTasksToChat(
 	previous: RuntimeBoardData,
@@ -53,10 +59,11 @@ export function assignTasksToChat(
 			if (existing) {
 				return { ...card, chatId: existing.chatId };
 			}
-			if (!chats.activeChatId) {
-				const id = createChatId(now);
-				chats = { activeChatId: id, chats: [...chats.chats, { id, title: null, createdAt: now }] };
+			const named = card.chatId;
+			if (named && (named === EARLIER_TASKS_CHAT_ID || chats.chats.some((chat) => chat.id === named))) {
+				return card;
 			}
+			chats = ensureActiveChat(chats, now);
 			return { ...card, chatId: chats.activeChatId ?? undefined };
 		}),
 	}));

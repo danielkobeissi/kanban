@@ -54,6 +54,7 @@ export interface UseProjectNavigationResult {
 	latestTaskReadyForReview: ReturnType<typeof useRuntimeStateStream>["latestTaskReadyForReview"];
 	latestMcpAuthStatuses: ReturnType<typeof useRuntimeStateStream>["latestMcpAuthStatuses"];
 	clineSessionContextVersion: ReturnType<typeof useRuntimeStateStream>["clineSessionContextVersion"];
+	taskChatClearedVersion: number;
 	streamError: string | null;
 	isRuntimeDisconnected: boolean;
 	hasReceivedSnapshot: boolean;
@@ -91,6 +92,7 @@ export function useProjectNavigation({ onProjectSwitchStart }: UseProjectNavigat
 		streamError,
 		isRuntimeDisconnected,
 		hasReceivedSnapshot,
+		taskChatClearedVersion,
 	} = useRuntimeStateStream(requestedProjectId);
 
 	const hasNoProjects = hasReceivedSnapshot && projects.length === 0 && currentProjectId === null;
@@ -277,6 +279,7 @@ export function useProjectNavigation({ onProjectSwitchStart }: UseProjectNavigat
 		latestTaskReadyForReview,
 		latestMcpAuthStatuses,
 		clineSessionContextVersion,
+		taskChatClearedVersion,
 		streamError,
 		isRuntimeDisconnected,
 		hasReceivedSnapshot,

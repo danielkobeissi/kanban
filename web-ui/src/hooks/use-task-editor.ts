@@ -26,6 +26,8 @@ interface UseTaskEditorInput {
 	queueTaskStartAfterEdit?: (taskId: string) => void;
 	/** Global defaults for new tasks; applied each time the create dialog opens. */
 	taskDefaults?: RuntimeTaskDefaultsSettings | null;
+	/** The chat whose board is shown; new tasks join it. */
+	newTaskChatId?: string;
 }
 
 interface OpenEditTaskOptions {
@@ -95,6 +97,7 @@ export function useTaskEditor({
 	setSelectedTaskId,
 	queueTaskStartAfterEdit,
 	taskDefaults,
+	newTaskChatId,
 }: UseTaskEditorInput): UseTaskEditorResult {
 	const [isInlineTaskCreateOpen, setIsInlineTaskCreateOpen] = useState(false);
 	const [newTaskPrompt, setNewTaskPrompt] = useState("");
@@ -360,6 +363,7 @@ export function useTaskEditor({
 				agentId: newTaskAgentId,
 				clineSettings: newTaskClineSettings,
 				baseRef,
+				chatId: newTaskChatId,
 			});
 			setBoard(created.board);
 			trackTaskCreated({
@@ -393,6 +397,7 @@ export function useTaskEditor({
 			newTaskAutoReviewMode,
 			newTaskBranchRef,
 			newTaskClineSettings,
+			newTaskChatId,
 			newTaskImages,
 			newTaskPrompt,
 			newTaskStartInPlanMode,
@@ -426,6 +431,7 @@ export function useTaskEditor({
 					agentId: newTaskAgentId,
 					clineSettings: newTaskClineSettings,
 					baseRef,
+					chatId: newTaskChatId,
 				});
 				updatedBoard = created.board;
 				createdTaskIds.push(created.task.id);
@@ -464,6 +470,7 @@ export function useTaskEditor({
 			newTaskAutoReviewMode,
 			newTaskBranchRef,
 			newTaskClineSettings,
+			newTaskChatId,
 			newTaskImages,
 			newTaskStartInPlanMode,
 			resolvedDefaultTaskBranchRef,

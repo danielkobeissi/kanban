@@ -1,13 +1,7 @@
 import { describe, expect, it } from "vitest";
-
 import type { RuntimeBoardCard, RuntimeBoardData } from "../../src/core/api-contract";
-import {
-	assignTasksToChat,
-	EARLIER_TASKS_CHAT_ID,
-	EMPTY_KANBAN_CHATS,
-	listKanbanChats,
-	startNextChat,
-} from "../../src/state/kanban-chats";
+import { EARLIER_TASKS_CHAT_ID } from "../../src/core/task-board-mutations";
+import { assignTasksToChat, EMPTY_KANBAN_CHATS, listKanbanChats, startNextChat } from "../../src/state/kanban-chats";
 
 function card(id: string, chatId?: string): RuntimeBoardCard {
 	return {
@@ -38,6 +32,26 @@ describe("kanban chats", () => {
 		const second = assignTasksToChat(first.board, board(card("old"), card("a")), first.file, 20);
 		expect(second.board.columns[0]?.cards[1]?.chatId).toBe(chatId);
 		expect(second.file).toBe(first.file);
+	});
+
+	it("keeps a new task in the chat it was created from", () => {
+		const first = assignTasksToChat(board(), board(card("a")), EMPTY_KANBAN_CHATS, 10);
+		const chatId = first.file.activeChatId ?? "";
+		const next = startNextChat(first.board, first.file, [], 20).file;
+
+		const saved = assignTasksToChat(
+			first.board,
+			board(card("a"), card("b", chatId), card("c", EARLIER_TASKS_CHAT_ID), card("d", "made-up")),
+			next,
+			30,
+		);
+
+		expect(saved.board.columns[0]?.cards.map((entry) => entry.chatId)).toEqual([
+			chatId,
+			chatId,
+			EARLIER_TASKS_CHAT_ID,
+			next.activeChatId,
+		]);
 	});
 
 	it("names the chat being left and lists each chat with its tasks", () => {

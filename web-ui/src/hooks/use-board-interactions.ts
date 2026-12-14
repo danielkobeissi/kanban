@@ -19,6 +19,7 @@ import {
 	moveTaskToColumn,
 	updateTask,
 } from "@/state/board-state";
+import { filterBoard, toBoardDropResult } from "@/state/kanban-chat-view";
 import { clearTaskWorkspaceInfo, setTaskWorkspaceInfo } from "@/stores/workspace-metadata-store";
 import type { SendTerminalInputOptions } from "@/terminal/terminal-input";
 import type { BoardCard, BoardColumnId, BoardData } from "@/types";
@@ -55,6 +56,8 @@ interface PendingProgrammaticStartMoveCompletion {
 }
 
 interface UseBoardInteractionsInput {
+	/** The tasks the board shows; board-wide actions leave the others alone. Null shows all. */
+	visibleTaskIds?: ReadonlySet<string> | null;
 	board: BoardData;
 	setBoard: Dispatch<SetStateAction<BoardData>>;
 	sessions: Record<string, RuntimeTaskSessionSummary>;
@@ -124,6 +127,7 @@ export function useBoardInteractions({
 	readyForReviewNotificationsEnabled,
 	taskGitActionLoadingByTaskId,
 	runAutoReviewGitAction,
+	visibleTaskIds = null,
 }: UseBoardInteractionsInput): UseBoardInteractionsResult {
 	const previousSessionsRef = useRef<Record<string, RuntimeTaskSessionSummary>>({});
 	const notificationPermissionPromptInFlightRef = useRef(false);
@@ -273,9 +277,9 @@ export function useBoardInteractions({
 	);
 
 	const trashTaskIds = useMemo(() => {
-		const trashColumn = board.columns.find((column) => column.id === "trash");
+		const trashColumn = filterBoard(board, visibleTaskIds).columns.find((column) => column.id === "trash");
 		return trashColumn ? trashColumn.cards.map((card) => card.id) : [];
-	}, [board.columns]);
+	}, [board, visibleTaskIds]);
 	const trashTaskCount = trashTaskIds.length;
 
 	const maybeRequestNotificationPermissionForTaskStart = useCallback(() => {
@@ -650,7 +654,8 @@ export function useBoardInteractions({
 				result.draggableId,
 			);
 
-			const applied = applyDragResult(board, result, { programmaticCardMoveInFlight });
+			const boardResult = toBoardDropResult(board, visibleTaskIds, result);
+			const applied = applyDragResult(board, boardResult, { programmaticCardMoveInFlight });
 
 			const moveEvent = applied.moveEvent;
 			if (!moveEvent) {
@@ -889,7 +894,7 @@ export function useBoardInteractions({
 			return;
 		}
 
-		setBoard((currentBoard) => clearColumnTasks(currentBoard, "trash").board);
+		setBoard((currentBoard) => clearColumnTasks(currentBoard, "trash", new Set(taskIds)).board);
 		setSessions((currentSessions) => {
 			const nextSessions = { ...currentSessions };
 			for (const taskId of taskIds) {

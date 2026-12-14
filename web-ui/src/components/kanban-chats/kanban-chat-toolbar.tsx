@@ -4,16 +4,17 @@ import { useState } from "react";
 import { showAppToast } from "@/components/app-toaster";
 import { KanbanChatHistoryDialog } from "@/components/kanban-chats/kanban-chat-history-dialog";
 import { Button } from "@/components/ui/button";
+import type { KanbanChatBoard } from "@/hooks/use-kanban-chat-board";
 
 export function KanbanChatToolbar({
 	workspaceId,
 	onNewChat,
-	onOpenTask,
+	chatBoard,
 }: {
 	workspaceId: string;
 	/** Clears the agent's conversation and starts a new chat. Null while there is no agent session. */
 	onNewChat: (() => Promise<void>) | null;
-	onOpenTask: (taskId: string) => void;
+	chatBoard: KanbanChatBoard;
 }): React.ReactElement {
 	const [isHistoryOpen, setHistoryOpen] = useState(false);
 	const [isStarting, setStarting] = useState(false);
@@ -25,6 +26,8 @@ export function KanbanChatToolbar({
 		setStarting(true);
 		try {
 			await onNewChat();
+			chatBoard.selectChat(null);
+			chatBoard.refreshChats();
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			showAppToast({ intent: "danger", message: `Could not start a new chat: ${message}` });
@@ -51,7 +54,7 @@ export function KanbanChatToolbar({
 				open={isHistoryOpen}
 				onOpenChange={setHistoryOpen}
 				workspaceId={workspaceId}
-				onOpenTask={onOpenTask}
+				chatBoard={chatBoard}
 			/>
 		</div>
 	);
