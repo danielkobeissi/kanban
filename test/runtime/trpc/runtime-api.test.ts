@@ -81,6 +81,13 @@ vi.mock("../../../src/workspace/turn-checkpoints.js", () => ({
 	captureTaskTurnCheckpoint: turnCheckpointMocks.captureTaskTurnCheckpoint,
 }));
 
+const startKanbanChatMock = vi.hoisted(() => vi.fn(async () => {}));
+
+vi.mock("../../../src/state/workspace-state.js", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../../src/state/workspace-state.js")>()),
+	startKanbanChat: startKanbanChatMock,
+}));
+
 vi.mock("@clinebot/core", () => ({
 	addLocalProvider: oauthMocks.addLocalProvider,
 	ensureCustomProvidersLoaded: oauthMocks.ensureCustomProvidersLoaded,
@@ -1611,6 +1618,10 @@ describe("createRuntimeApi startTaskSession", () => {
 		const summary = createSummary({ agentId: "cline", pid: null, state: "idle" });
 		const clineTaskSessionService = createClineTaskSessionServiceMock();
 		clineTaskSessionService.clearTaskSession.mockResolvedValue(summary);
+		clineTaskSessionService.loadTaskSessionMessages.mockResolvedValue([
+			{ id: "1", role: "user", content: "Add dark mode", createdAt: 5 },
+			{ id: "2", role: "tool", content: "ran a command", createdAt: 6 },
+		]);
 		const broadcastTaskChatCleared = vi.fn();
 
 		const api = createTestRuntimeApi({
@@ -1634,6 +1645,9 @@ describe("createRuntimeApi startTaskSession", () => {
 			summary,
 			message: null,
 		});
+		expect(startKanbanChatMock).toHaveBeenCalledWith("/tmp/repo", [
+			{ role: "user", content: "Add dark mode", createdAt: 5 },
+		]);
 		expect(clineTaskSessionService.clearTaskSession).toHaveBeenCalledWith("__home_agent__:workspace-1");
 		expect(broadcastTaskChatCleared).toHaveBeenCalledWith("workspace-1", "__home_agent__:workspace-1");
 		expect(clineTaskSessionService.sendTaskSessionInput).not.toHaveBeenCalled();

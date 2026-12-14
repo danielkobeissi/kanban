@@ -12,6 +12,7 @@ import { createClineMcpSettingsService } from "../cline-sdk/cline-mcp-settings-s
 import { createClineProviderService } from "../cline-sdk/cline-provider-service";
 import { isClineClearSlashCommand } from "../cline-sdk/cline-slash-commands";
 import type { ClineTaskSessionService } from "../cline-sdk/cline-task-session-service";
+import { toKanbanChatMessages } from "../cline-sdk/kanban-chat-transcript";
 import { readProjectRules } from "../config/project-rules";
 import type { RuntimeConfigState } from "../config/runtime-config";
 import {
@@ -719,10 +720,10 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 				const clineTaskSessionService = await deps.getScopedClineTaskSessionService(workspaceScope);
 				if (isClineClearSlashCommand(body.text)) {
 					if (isHomeAgentSessionId(body.taskId)) {
-						// Read the transcript before it is cleared: its first message names the chat.
-						const messages = await clineTaskSessionService.loadTaskSessionMessages(body.taskId).catch(() => []);
-						const firstMessage = messages.find((message) => message.role === "user")?.content ?? null;
-						await startKanbanChat(workspaceScope.workspacePath, firstMessage).catch(() => undefined);
+						// Clearing deletes the conversation, so save it for History first. A failure here
+						// stops the clear rather than losing it.
+						const messages = await clineTaskSessionService.loadTaskSessionMessages(body.taskId);
+						await startKanbanChat(workspaceScope.workspacePath, toKanbanChatMessages(messages));
 					}
 					const summary = await clineTaskSessionService.clearTaskSession(body.taskId);
 					deps.broadcastTaskChatCleared?.(workspaceScope.workspaceId, body.taskId);

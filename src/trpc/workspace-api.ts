@@ -19,6 +19,7 @@ import {
 	parseWorktreeEnsureRequest,
 } from "../core/api-validation";
 import {
+	loadKanbanChatMessages,
 	loadKanbanChats,
 	saveWorkspaceState,
 	startKanbanChat,
@@ -418,11 +419,15 @@ export function createWorkspaceApi(deps: CreateWorkspaceApiDependencies): Runtim
 				files,
 			} satisfies RuntimeWorkspaceFileSearchResponse;
 		},
+		loadKanbanChatMessages: async (workspaceScope, input) => ({
+			messages: await loadKanbanChatMessages(workspaceScope.workspacePath, input.chatId),
+		}),
 		loadKanbanChats: async (workspaceScope) => ({
 			chats: await loadKanbanChats(workspaceScope.workspacePath),
 		}),
 		startKanbanChat: async (workspaceScope) => {
-			await startKanbanChat(workspaceScope.workspacePath, null);
+			// A CLI agent's conversation lives in its terminal, so there are no messages to save.
+			await startKanbanChat(workspaceScope.workspacePath, []);
 			return { chats: await loadKanbanChats(workspaceScope.workspacePath) };
 		},
 		loadState: async (workspaceScope) => {

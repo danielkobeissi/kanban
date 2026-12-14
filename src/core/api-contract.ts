@@ -1111,9 +1111,26 @@ export const runtimeKanbanChatSchema = z.object({
 	title: z.string().nullable(),
 	createdAt: z.number(),
 	isActive: z.boolean(),
+	/** A saved conversation can be read. */
+	hasMessages: z.boolean(),
 	tasks: z.array(z.object({ id: z.string(), title: z.string(), columnId: runtimeBoardColumnIdSchema })),
 });
 export type RuntimeKanbanChat = z.infer<typeof runtimeKanbanChatSchema>;
+
+export const runtimeKanbanChatMessageSchema = z.object({
+	role: z.enum(["user", "assistant"]),
+	content: z.string(),
+	createdAt: z.number(),
+});
+export type RuntimeKanbanChatMessage = z.infer<typeof runtimeKanbanChatMessageSchema>;
+
+export const runtimeKanbanChatMessagesRequestSchema = z.object({ chatId: z.string() });
+export type RuntimeKanbanChatMessagesRequest = z.infer<typeof runtimeKanbanChatMessagesRequestSchema>;
+
+export const runtimeKanbanChatMessagesResponseSchema = z.object({
+	messages: z.array(runtimeKanbanChatMessageSchema),
+});
+export type RuntimeKanbanChatMessagesResponse = z.infer<typeof runtimeKanbanChatMessagesResponseSchema>;
 
 export const runtimeKanbanChatsResponseSchema = z.object({ chats: z.array(runtimeKanbanChatSchema) });
 export type RuntimeKanbanChatsResponse = z.infer<typeof runtimeKanbanChatsResponseSchema>;

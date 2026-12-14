@@ -9,10 +9,12 @@ import {
 	type RuntimeBoardData,
 	type RuntimeGitRepositoryInfo,
 	type RuntimeKanbanChat,
+	type RuntimeKanbanChatMessage,
 	type RuntimeTaskSessionSummary,
 	type RuntimeWorkspaceStateResponse,
 	type RuntimeWorkspaceStateSaveRequest,
 	runtimeBoardDataSchema,
+	runtimeKanbanChatMessageSchema,
 	runtimeTaskSessionSummarySchema,
 	runtimeWorkspaceStateSaveRequestSchema,
 } from "../core/api-contract";
@@ -356,13 +358,37 @@ export async function loadKanbanChats(cwd: string): Promise<RuntimeKanbanChat[]>
 	return listKanbanChats(board, await readKanbanChats(context.workspaceId));
 }
 
-/** `previousTitle` names the chat being left, usually its first message. */
-export async function startKanbanChat(cwd: string, previousTitle: string | null): Promise<void> {
+function getKanbanChatTranscriptPath(workspaceId: string, chatId: string): string {
+	return join(getWorkspaceDirectoryPath(workspaceId), "chats", `${chatId}.json`);
+}
+
+export async function loadKanbanChatMessages(cwd: string, chatId: string): Promise<RuntimeKanbanChatMessage[]> {
+	const context = await loadWorkspaceContext(cwd);
+	// Only a listed chat names a file, so a made-up id cannot reach other paths.
+	const chats = await readKanbanChats(context.workspaceId);
+	if (!chats.chats.some((chat) => chat.id === chatId && chat.hasMessages)) {
+		return [];
+	}
+	const raw = await readJsonFile(getKanbanChatTranscriptPath(context.workspaceId, chatId));
+	const parsed = runtimeKanbanChatMessageSchema.array().safeParse(raw);
+	return parsed.success ? parsed.data : [];
+}
+
+/** Starts a new chat, saving `messages`, the conversation being left, so History can show it. */
+export async function startKanbanChat(cwd: string, messages: RuntimeKanbanChatMessage[]): Promise<void> {
 	const context = await loadWorkspaceContext(cwd);
 	await lockedFileSystem.withLock(getWorkspaceDirectoryLockRequest(context.workspaceId), async () => {
 		const board = await readWorkspaceBoard(context.workspaceId);
 		const chats = await readKanbanChats(context.workspaceId);
-		await writeKanbanChats(context.workspaceId, startNextChat(board, chats, previousTitle));
+		const next = startNextChat(board, chats, messages);
+		if (next.transcriptChatId) {
+			await lockedFileSystem.writeJsonFileAtomic(
+				getKanbanChatTranscriptPath(context.workspaceId, next.transcriptChatId),
+				messages,
+				{ lock: null },
+			);
+		}
+		await writeKanbanChats(context.workspaceId, next.file);
 	});
 }
 

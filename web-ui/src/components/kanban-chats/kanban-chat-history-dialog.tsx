@@ -1,6 +1,8 @@
-import { ChevronDown, ChevronRight, MessagesSquare } from "lucide-react";
+import { BookOpen, ChevronDown, ChevronRight, MessagesSquare } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
+import { KanbanChatTranscript } from "@/components/kanban-chats/kanban-chat-transcript";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { Dialog, DialogBody, DialogHeader } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
@@ -34,6 +36,7 @@ export function KanbanChatHistoryDialog({
 }): React.ReactElement {
 	// null follows the default: the newest chat that has tasks.
 	const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
+	const [readingChat, setReadingChat] = useState<RuntimeKanbanChat | null>(null);
 	const queryFn = useCallback(
 		async () => await getRuntimeTrpcClient(workspaceId).workspace.getKanbanChats.query(),
 		[workspaceId],
@@ -43,6 +46,7 @@ export function KanbanChatHistoryDialog({
 	useEffect(() => {
 		if (open) {
 			setSelectedChatId(null);
+			setReadingChat(null);
 			void refetch();
 		}
 	}, [open, refetch]);
@@ -54,7 +58,9 @@ export function KanbanChatHistoryDialog({
 		<Dialog open={open} onOpenChange={onOpenChange}>
 			<DialogHeader title="Chat history" icon={<MessagesSquare size={16} />} />
 			<DialogBody className="p-2">
-				{chats.length === 0 ? (
+				{readingChat ? (
+					<KanbanChatTranscript workspaceId={workspaceId} chat={readingChat} onBack={() => setReadingChat(null)} />
+				) : chats.length === 0 ? (
 					<div className="flex justify-center px-3 py-6 text-[13px] text-text-secondary">
 						{isLoading ? (
 							<Spinner size={18} />
@@ -96,6 +102,18 @@ export function KanbanChatHistoryDialog({
 									</button>
 									{isExpanded ? (
 										<ul className="ml-6 flex flex-col">
+											{chat.hasMessages ? (
+												<li>
+													<Button
+														variant="ghost"
+														size="sm"
+														icon={<BookOpen size={14} />}
+														onClick={() => setReadingChat(chat)}
+													>
+														Read conversation
+													</Button>
+												</li>
+											) : null}
 											{chat.tasks.map((task) => (
 												<li key={task.id}>
 													<button

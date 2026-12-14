@@ -2,11 +2,19 @@
 // chat that is current when it is first saved, whether the agent, the CLI or the board created it.
 import { z } from "zod";
 
-import type { RuntimeBoardData, RuntimeKanbanChat } from "../core/api-contract";
+import type { RuntimeBoardData, RuntimeKanbanChat, RuntimeKanbanChatMessage } from "../core/api-contract";
 
 export const kanbanChatsFileSchema = z.object({
 	activeChatId: z.string().nullable(),
-	chats: z.array(z.object({ id: z.string(), title: z.string().nullable(), createdAt: z.number() })),
+	chats: z.array(
+		z.object({
+			id: z.string(),
+			title: z.string().nullable(),
+			createdAt: z.number(),
+			/** Its conversation was saved when it was left. */
+			hasMessages: z.boolean().optional(),
+		}),
+	),
 });
 export type KanbanChatsFile = z.infer<typeof kanbanChatsFileSchema>;
 
@@ -55,25 +63,49 @@ export function assignTasksToChat(
 	return { board: { ...next, columns }, file: chats };
 }
 
+export interface NextChat {
+	file: KanbanChatsFile;
+	/** The chat to save the conversation being left under; null when there is nothing to save. */
+	transcriptChatId: string | null;
+}
+
 /**
- * Makes a new chat the current one, naming the one being left. A current chat without tasks is
- * reused, so pressing "New chat" twice leaves no empty entries.
+ * Makes a new chat the current one, naming the one being left after its first message. A current
+ * chat with neither tasks nor a conversation is reused, so "New chat" twice leaves no empty entries.
  */
 export function startNextChat(
 	board: RuntimeBoardData,
 	file: KanbanChatsFile,
-	previousTitle: string | null,
+	messages: readonly RuntimeKanbanChatMessage[],
 	now: number = Date.now(),
-): KanbanChatsFile {
+): NextChat {
 	const hasTasks = board.columns.some((column) => column.cards.some((card) => card.chatId === file.activeChatId));
-	if (file.activeChatId && !hasTasks) {
-		return file;
+	const hasMessages = messages.length > 0;
+	if (file.activeChatId && !hasTasks && !hasMessages) {
+		return { file, transcriptChatId: null };
 	}
+	// A conversation that never created a task has no chat record yet.
+	const leftId = file.activeChatId ?? (hasMessages ? createChatId(now - 1) : null);
+	const chats =
+		leftId && !file.activeChatId
+			? [...file.chats, { id: leftId, title: null, createdAt: messages[0]?.createdAt ?? now }]
+			: file.chats;
+	const title = toTitle(messages.find((message) => message.role === "user")?.content);
 	const id = createChatId(now);
-	const named = file.chats.map((chat) =>
-		chat.id === file.activeChatId ? { ...chat, title: chat.title ?? toTitle(previousTitle) } : chat,
-	);
-	return { activeChatId: id, chats: [...named, { id, title: null, createdAt: now }] };
+	return {
+		file: {
+			activeChatId: id,
+			chats: [
+				...chats.map((chat) =>
+					chat.id === leftId
+						? { ...chat, title: chat.title ?? title, ...(hasMessages ? { hasMessages: true } : {}) }
+						: chat,
+				),
+				{ id, title: null, createdAt: now },
+			],
+		},
+		transcriptChatId: hasMessages ? leftId : null,
+	};
 }
 
 /** Newest first, with the tasks made before chats existed last. */
@@ -98,6 +130,7 @@ export function listKanbanChats(board: RuntimeBoardData, file: KanbanChatsFile):
 			title: chat.title ?? tasks[0]?.title ?? null,
 			createdAt: chat.createdAt,
 			isActive: chat.id === file.activeChatId,
+			hasMessages: chat.hasMessages === true,
 			tasks,
 		};
 	});
@@ -108,8 +141,9 @@ export function listKanbanChats(board: RuntimeBoardData, file: KanbanChatsFile):
 			title: "Earlier tasks",
 			createdAt: 0,
 			isActive: false,
+			hasMessages: false,
 			tasks: earlier,
 		});
 	}
-	return chats.filter((chat) => chat.isActive || chat.tasks.length > 0);
+	return chats.filter((chat) => chat.isActive || chat.hasMessages || chat.tasks.length > 0);
 }

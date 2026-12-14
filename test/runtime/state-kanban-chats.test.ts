@@ -42,9 +42,11 @@ describe("kanban chats", () => {
 
 	it("names the chat being left and lists each chat with its tasks", () => {
 		const first = assignTasksToChat(board(card("old")), board(card("old"), card("a")), EMPTY_KANBAN_CHATS, 10);
-		const next = startNextChat(first.board, first.file, "Add dark mode\nplease", 20);
-		// Nothing was created in the new chat yet, so asking again adds nothing.
-		expect(startNextChat(first.board, next, "ignored", 30)).toBe(next);
+		const messages = [{ role: "user" as const, content: "Add dark mode\nplease", createdAt: 5 }];
+		const { file: next, transcriptChatId } = startNextChat(first.board, first.file, messages, 20);
+		expect(transcriptChatId).toBe(first.file.activeChatId);
+		// Nothing was created or said in the new chat yet, so asking again adds nothing.
+		expect(startNextChat(first.board, next, [], 30).file).toBe(next);
 
 		const chats = listKanbanChats(first.board, next);
 
@@ -54,5 +56,21 @@ describe("kanban chats", () => {
 			["Earlier tasks", false, ["old"]],
 		]);
 		expect(chats[2]?.id).toBe(EARLIER_TASKS_CHAT_ID);
+		expect(chats[1]?.hasMessages).toBe(true);
+	});
+
+	it("keeps a conversation that never created a task", () => {
+		const messages = [{ role: "user" as const, content: "What is on the board?", createdAt: 5 }];
+
+		const { file, transcriptChatId } = startNextChat(board(), EMPTY_KANBAN_CHATS, messages, 20);
+
+		expect(transcriptChatId).not.toBeNull();
+		expect(file.activeChatId).not.toBe(transcriptChatId);
+		expect(listKanbanChats(board(), file)[1]).toMatchObject({
+			id: transcriptChatId,
+			title: "What is on the board?",
+			hasMessages: true,
+			tasks: [],
+		});
 	});
 });
