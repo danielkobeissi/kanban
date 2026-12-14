@@ -1,14 +1,15 @@
 // Runs one planner or reviewer stage as a direct child process and returns its final answer.
 // The prompt never goes through a shell command line: it is passed on stdin or in a temp file,
 // which keeps long multi-line prompts intact on every platform (cmd.exe cannot carry newlines).
+
 import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
 import type { RuntimeWorkflowStageAgentId } from "../core/api-contract";
 import { buildWindowsCmdArgsArray, resolveWindowsComSpec, shouldUseWindowsCmdLaunch } from "../core/windows-cmd-launch";
 import { isBinaryAvailableOnPath } from "../terminal/command-discovery";
+import { readClaudeUserEffortLevel } from "./claude-stage-options";
 import { buildStageAgentInvocation } from "./stage-agent-command";
 
 export const DEFAULT_STAGE_TIMEOUT_MS = 20 * 60 * 1000;
@@ -48,6 +49,7 @@ export async function runStageAgent(input: RunStageAgentInput): Promise<string> 
 			model: input.model,
 			promptFilePath,
 			outputFilePath,
+			effort: input.agentId === "claude" ? await readClaudeUserEffortLevel() : null,
 		});
 		if (!isBinaryAvailableOnPath(invocation.binary)) {
 			throw new StageAgentError(`"${invocation.binary}" is not installed or not on PATH.`);

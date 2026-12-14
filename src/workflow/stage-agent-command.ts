@@ -3,6 +3,7 @@
 // so every invocation pins the agent to its most restrictive non-interactive mode.
 import { getRuntimeAgentCatalogEntry } from "../core/agent-catalog";
 import type { RuntimeWorkflowStageAgentId } from "../core/api-contract";
+import { CLAUDE_LEAN_STAGE_ARGS } from "./claude-stage-options";
 
 export interface StageAgentInvocationInput {
 	agentId: RuntimeWorkflowStageAgentId;
@@ -11,6 +12,8 @@ export interface StageAgentInvocationInput {
 	promptFilePath: string;
 	/** File the agent writes its final message to, for agents whose stdout carries progress logs. */
 	outputFilePath: string;
+	/** Claude Code only: the effort level to run at. */
+	effort?: string | null;
 }
 
 export interface StageAgentInvocation {
@@ -44,6 +47,8 @@ export function buildStageAgentInvocation(input: StageAgentInvocationInput): Sta
 				binary,
 				args: [
 					"--print",
+					...CLAUDE_LEAN_STAGE_ARGS,
+					...(input.effort ? ["--effort", input.effort] : []),
 					"--output-format",
 					"text",
 					"--permission-mode",

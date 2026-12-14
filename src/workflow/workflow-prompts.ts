@@ -6,6 +6,10 @@ import type { RuntimeTaskReviewVerdict } from "../core/api-contract";
 export const REVIEW_VERDICT_APPROVE_TOKEN = "VERDICT: APPROVE";
 export const REVIEW_VERDICT_CHANGES_TOKEN = "VERDICT: CHANGES_REQUESTED";
 
+// Without this, stages spend steps on commands their permissions refuse.
+const READ_ONLY_NOTE =
+	"You can only read: open and search files, and inspect changes with git diff, log, status and show. Do not try to run tests, builds or scripts.";
+
 function withRulesSection(section: string): string {
 	return section ? `\n${section}\n` : "";
 }
@@ -17,7 +21,7 @@ export function buildPlannerPrompt(taskPrompt: string, projectRules = ""): strin
 			"Your plan must follow them, and must call out in Risks any step where a rule applies.",
 		),
 	);
-	return `You are the PLANNER for a coding task. Another agent (the executor) will implement the task in this repository after you. You must not edit any files.
+	return `You are the PLANNER for a coding task. Another agent (the executor) will implement the task in this repository after you. You must not edit any files. ${READ_ONLY_NOTE}
 
 Read the codebase as much as you need, then write an implementation plan the executor can follow without re-doing your research.
 
@@ -84,7 +88,7 @@ ${input.plan.trim()}
 		),
 	);
 	const hasRules = rulesSection.length > 0;
-	return `You are the REVIEWER for a coding task. An executor agent implemented the task below in this worktree. You must not edit any files.
+	return `You are the REVIEWER for a coding task. An executor agent implemented the task below in this worktree. You must not edit any files. ${READ_ONLY_NOTE}
 
 Review the change against the task${input.plan ? " and the implementation plan" : ""}. You may read files in the worktree to check context. Focus on:
 - correctness bugs and missed requirements

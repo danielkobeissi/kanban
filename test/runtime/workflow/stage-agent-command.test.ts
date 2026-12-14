@@ -6,7 +6,10 @@ const paths = { promptFilePath: "/tmp/prompt.md", outputFilePath: "/tmp/output.m
 
 describe("buildStageAgentInvocation", () => {
 	it("runs Claude Code in print mode, read-only, with the model and the prompt on stdin", () => {
-		const invocation = buildStageAgentInvocation({ agentId: "claude", model: "opus", ...paths });
+		const invocation = buildStageAgentInvocation({ agentId: "claude", model: "opus", effort: "low", ...paths });
+		// Started without the user's setup, but keeping project instructions and their effort level.
+		expect(invocation.args.join(" ")).toContain("--setting-sources project,local --strict-mcp-config");
+		expect(invocation.args.join(" ")).toContain("--effort low");
 		expect(invocation.binary).toBe("claude");
 		expect(invocation.args).toContain("--print");
 		expect(invocation.args[invocation.args.indexOf("--permission-mode") + 1]).toBe("default");
