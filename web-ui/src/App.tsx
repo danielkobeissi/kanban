@@ -613,6 +613,12 @@ export default function App(): ReactElement {
 		trackManualCommit,
 	} = useBoardInteractions({
 		visibleTaskIds: chatBoard.visibleTaskIds,
+		// Until the settings are loaded, ask the runtime rather than skip a hook.
+		gateReviewMoves:
+			runtimeProjectConfig === null ||
+			(runtimeProjectConfig.workflowAgents.stateHooks ?? []).some(
+				(hook) => hook.enabled && hook.phase === "before" && hook.state === "review",
+			),
 		board,
 		setBoard,
 		sessions,

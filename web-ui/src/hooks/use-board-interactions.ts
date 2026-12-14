@@ -7,6 +7,7 @@ import type { TaskGitAction } from "@/git-actions/build-task-git-action-prompt";
 import { useLinkedBacklogTaskActions } from "@/hooks/use-linked-backlog-task-actions";
 import { useProgrammaticCardMoves } from "@/hooks/use-programmatic-card-moves";
 import { type CheckTaskCommitLanded, useReviewAutoActions } from "@/hooks/use-review-auto-actions";
+import { useReviewMoveGate } from "@/hooks/use-review-move-gate";
 import type { UseTaskSessionsResult } from "@/hooks/use-task-sessions";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
 import type { RuntimeTaskSessionSummary, RuntimeTaskWorkspaceInfoResponse } from "@/runtime/types";
@@ -56,6 +57,8 @@ interface PendingProgrammaticStartMoveCompletion {
 }
 
 interface UseBoardInteractionsInput {
+	/** Before-Review hooks may be configured, so finished tasks wait for them. */
+	gateReviewMoves?: boolean;
 	/** The tasks the board shows; board-wide actions leave the others alone. Null shows all. */
 	visibleTaskIds?: ReadonlySet<string> | null;
 	board: BoardData;
@@ -128,6 +131,7 @@ export function useBoardInteractions({
 	taskGitActionLoadingByTaskId,
 	runAutoReviewGitAction,
 	visibleTaskIds = null,
+	gateReviewMoves = false,
 }: UseBoardInteractionsInput): UseBoardInteractionsResult {
 	const previousSessionsRef = useRef<Record<string, RuntimeTaskSessionSummary>>({});
 	const notificationPermissionPromptInFlightRef = useRef(false);
@@ -444,6 +448,11 @@ export function useBoardInteractions({
 		],
 	);
 
+	const { mayMoveToReview, forgetReviewVerdict, verdictVersion } = useReviewMoveGate({
+		workspaceId: currentProjectId,
+		enabled: gateReviewMoves,
+	});
+
 	useEffect(() => {
 		setBoard((currentBoard) => {
 			let nextBoard = currentBoard;
@@ -455,7 +464,13 @@ export function useBoardInteractions({
 					continue;
 				}
 				const columnId = getTaskColumnId(nextBoard, summary.taskId);
+				if (summary.state !== "awaiting_review") {
+					forgetReviewVerdict(summary.taskId);
+				}
 				if (summary.state === "awaiting_review" && columnId === "in_progress") {
+					if (!mayMoveToReview(summary.taskId)) {
+						continue;
+					}
 					const programmaticMoveAttempt = tryProgrammaticCardMove(summary.taskId, columnId, "review");
 					if (programmaticMoveAttempt === "started" || programmaticMoveAttempt === "blocked") {
 						continue;
@@ -519,7 +534,16 @@ export function useBoardInteractions({
 			previousSessionsRef.current = nextPreviousSessions;
 			return nextBoard;
 		});
-	}, [programmaticCardMoveCycle, sessions, setBoard, setSelectedTaskId, tryProgrammaticCardMove]);
+	}, [
+		forgetReviewVerdict,
+		mayMoveToReview,
+		programmaticCardMoveCycle,
+		sessions,
+		setBoard,
+		setSelectedTaskId,
+		tryProgrammaticCardMove,
+		verdictVersion,
+	]);
 
 	const runBeforeDoneHooks = useCallback(
 		async (task: BoardCard): Promise<{ blocked: boolean; message?: string }> => {

@@ -5,9 +5,8 @@
 //   project and diffs every newly saved board against it, so moves made from the UI, by automation
 //   or by the Kanban Agent's CLI all trigger them exactly once. A failing after hook only warns.
 // - "before" hooks run before the move and stop it when they fail. They only exist where a move can
-//   still be stopped: starting a task (In Progress) and moving it to Done. A card reaches Review when
-//   its agent has already stopped, and Backlog is where cards are created, so those two states
-//   only have after hooks.
+//   still be stopped: starting a task (In Progress), moving a finished one to Review, and moving it
+//   to Done. Backlog is where cards are created, so it only has after hooks.
 import { spawn } from "node:child_process";
 
 import type {
@@ -20,7 +19,7 @@ import type {
 } from "../core/api-contract";
 import { terminateProcessForTimeout } from "../server/process-termination";
 
-export const BLOCKING_BEFORE_HOOK_STATES: readonly RuntimeTaskState[] = ["in_progress", "done"];
+export const BLOCKING_BEFORE_HOOK_STATES: readonly RuntimeTaskState[] = ["in_progress", "review", "done"];
 const HOOK_OUTPUT_LIMIT_CHARS = 2000;
 
 export interface TaskStateTransition {
@@ -406,9 +405,11 @@ export function createTaskStateHookService(deps: TaskStateHookServiceDependencie
 		hooks: readonly RuntimeTaskStateHook[],
 		transition: TaskStateTransition,
 	): Promise<void> => {
-		const beforeHooks = BLOCKING_BEFORE_HOOK_STATES.includes(transition.to)
-			? selectTaskStateHooks(hooks, transition.to, "before")
-			: [];
+		// Restoring a card from Done into Review is not gated, so there is no verdict to wait for.
+		const isGated =
+			BLOCKING_BEFORE_HOOK_STATES.includes(transition.to) &&
+			!(transition.to === "review" && transition.from !== "in_progress");
+		const beforeHooks = isGated ? selectTaskStateHooks(hooks, transition.to, "before") : [];
 		if (beforeHooks.length > 0) {
 			const longestBeforeHookMs = Math.max(...beforeHooks.map((hook) => hook.timeoutSeconds)) * 1000;
 			const approved = await takeDecision(
@@ -433,7 +434,10 @@ export function createTaskStateHookService(deps: TaskStateHookServiceDependencie
 		}
 	};
 
-	return {
+	// Two open boards may ask about the same move at once; its hooks run only once.
+	const runningChecks = new Map<string, ReturnType<TaskStateHookService["runBeforeHooks"]>>();
+
+	const service: TaskStateHookService = {
 		runBeforeHooks: async (scope, transition) => {
 			const decision = BLOCKING_BEFORE_HOOK_STATES.includes(transition.to)
 				? getDecision(decisionKey(scope, transition.taskId, transition.to), { fresh: true })
@@ -508,6 +512,17 @@ export function createTaskStateHookService(deps: TaskStateHookServiceDependencie
 			});
 			queueByWorkspaceId.set(scope.workspaceId, run);
 			return run;
+		},
+	};
+	return {
+		...service,
+		runBeforeHooks: (scope, transition) => {
+			const key = decisionKey(scope, transition.taskId, transition.to);
+			const running =
+				runningChecks.get(key) ??
+				service.runBeforeHooks(scope, transition).finally(() => runningChecks.delete(key));
+			runningChecks.set(key, running);
+			return running;
 		},
 	};
 }

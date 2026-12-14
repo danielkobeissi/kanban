@@ -228,14 +228,32 @@ describe("createTaskStateHookService", () => {
 	it("does not run before hooks for states where a move cannot be stopped", async () => {
 		const runCommand = succeedingRunner();
 		const service = createTaskStateHookService({
-			loadHooks: async () => [hook({ state: "review", phase: "before" })],
+			loadHooks: async () => [hook({ state: "backlog", phase: "before" })],
 			runCommand,
 		});
 
-		const result = await service.runBeforeHooks(scope, { ...transitionToDone, to: "review" });
+		const result = await service.runBeforeHooks(scope, { ...transitionToDone, to: "backlog" });
 
 		expect(result.blocked).toBe(false);
 		expect(runCommand).not.toHaveBeenCalled();
+	});
+
+	it("blocks the move to Review, running the hook once when two boards ask at the same time", async () => {
+		const runCommand = vi.fn<HookCommandRunner>(async () => ({ exitCode: 1, timedOut: false, output: "tests fail" }));
+		const service = createTaskStateHookService({
+			loadHooks: async () => [hook({ state: "review", phase: "before", command: "npm test" })],
+			runCommand,
+		});
+		const toReview: TaskStateTransition = { ...transitionToDone, from: "in_progress", to: "review" };
+
+		const results = await Promise.all([
+			service.runBeforeHooks(scope, toReview),
+			service.runBeforeHooks(scope, toReview),
+		]);
+
+		expect(results.map((result) => result.blocked)).toEqual([true, true]);
+		expect(results[0]?.message).toContain("tests fail");
+		expect(runCommand).toHaveBeenCalledTimes(1);
 	});
 
 	it("warns, without throwing, when an after hook fails", async () => {

@@ -18,8 +18,8 @@ const TASK_STATE_OPTIONS: ReadonlyArray<{ value: RuntimeTaskState; label: string
 	{ value: "review", label: "Review" },
 	{ value: "done", label: "Done" },
 ];
-// Before hooks can only stop a move where it has not happened yet: starting a task and moving it to Done.
-const STATES_WITH_BEFORE_HOOKS: ReadonlySet<RuntimeTaskState> = new Set(["in_progress", "done"]);
+// Before hooks stop a move that has not happened yet: starting a task, and moving it to Review or Done.
+const STATES_WITH_BEFORE_HOOKS: ReadonlySet<RuntimeTaskState> = new Set(["in_progress", "review", "done"]);
 const DEFAULT_HOOK_TIMEOUT_SECONDS = 60;
 // A task agent can only take an instruction when it starts and when it stops for Review.
 const TASK_AGENT_INSTRUCTION_STATES: ReadonlySet<RuntimeTaskState> = new Set(["in_progress", "review"]);
@@ -204,7 +204,7 @@ export function TaskStateHooksSettingsSection({
 			<span className="text-[13px] font-medium text-text-primary">Task state hooks</span>
 			<p className="text-text-secondary text-[13px] mt-2 mb-2">
 				Run a shell command, or send an instruction to an agent, when a task changes state. Commands run in the
-				project folder; a failing <em>before</em> command stops the move (In Progress and Done only). They get{" "}
+				project folder; a failing <em>before</em> command stops the move (not for Backlog). They get{" "}
 				<code>KANBAN_TASK_ID</code>, <code>KANBAN_TASK_TITLE</code>, <code>KANBAN_FROM_STATE</code>,{" "}
 				<code>KANBAN_TO_STATE</code>, <code>KANBAN_TASK_WORKTREE</code> and <code>KANBAN_PROJECT_PATH</code>.
 			</p>
