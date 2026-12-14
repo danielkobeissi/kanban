@@ -41,6 +41,7 @@ export interface BoardCard {
 	title: string;
 	prompt: string;
 	startInPlanMode: boolean;
+	skipPlanner?: boolean;
 	autoReviewEnabled?: boolean;
 	autoReviewMode?: TaskAutoReviewMode;
 	images?: TaskImage[];

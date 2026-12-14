@@ -487,6 +487,7 @@ async function createTask(input: {
 	projectPath?: string;
 	baseRef?: string;
 	startInPlanMode?: boolean;
+	skipPlanner?: boolean;
 	autoReviewEnabled?: boolean;
 	autoReviewMode?: "commit" | "pr";
 	agentId?: RuntimeAgentId;
@@ -515,6 +516,7 @@ async function createTask(input: {
 				title: input.title,
 				prompt: input.prompt,
 				startInPlanMode: input.startInPlanMode,
+				skipPlanner: input.skipPlanner,
 				autoReviewEnabled,
 				autoReviewMode,
 				agentId: input.agentId,
@@ -722,6 +724,7 @@ async function restartTask(input: { cwd: string; taskId: string; projectPath?: s
 		prompt: task.prompt,
 		taskTitle: task.title,
 		startInPlanMode: task.startInPlanMode,
+		skipPlanner: task.skipPlanner,
 		baseRef: task.baseRef,
 		agentId: task.agentId,
 		clineSettings: task.clineSettings,
@@ -786,6 +789,7 @@ async function startTask(input: { cwd: string; taskId: string; projectPath?: str
 			prompt: task.prompt,
 			taskTitle: task.title,
 			startInPlanMode: task.startInPlanMode,
+			skipPlanner: task.skipPlanner,
 			baseRef: task.baseRef,
 			agentId: task.agentId,
 			clineSettings: task.clineSettings,
@@ -1208,6 +1212,7 @@ export function registerTaskCommand(program: Command): void {
 		.option("--project-path <path>", "Workspace path. Defaults to current directory workspace.")
 		.option("--base-ref <branch>", "Task base branch/ref.")
 		.option("--start-in-plan-mode [value]", "Set plan mode (true|false). Flag-only implies true.")
+		.option("--skip-planner [value]", "Start without the planner stage (true|false). Flag-only implies true.")
 		.option("--auto-review-enabled [value]", "Enable auto-review behavior (true|false). Flag-only implies true.")
 		.option("--auto-review-mode <mode>", "Auto-review mode: commit | pr.", parseAutoReviewMode)
 		.option("--agent-id <id>", "Agent override: cline | claude | codex | droid | gemini | opencode | default.")
@@ -1231,6 +1236,7 @@ export function registerTaskCommand(program: Command): void {
 				projectPath?: string;
 				baseRef?: string;
 				startInPlanMode?: unknown;
+				skipPlanner?: unknown;
 				autoReviewEnabled?: unknown;
 				autoReviewMode?: "commit" | "pr";
 				agentId?: string;
@@ -1249,6 +1255,7 @@ export function registerTaskCommand(program: Command): void {
 							projectPath: options.projectPath,
 							baseRef: options.baseRef,
 							startInPlanMode: parseOptionalBooleanOption(options.startInPlanMode, "--start-in-plan-mode"),
+							skipPlanner: parseOptionalBooleanOption(options.skipPlanner, "--skip-planner"),
 							autoReviewEnabled: parseOptionalBooleanOption(options.autoReviewEnabled, "--auto-review-enabled"),
 							autoReviewMode: options.autoReviewMode,
 							agentId: parseAgentId(options.agentId) ?? undefined,

@@ -175,6 +175,7 @@ export function useTaskSessions({
 					taskTitle: task.title,
 					images: options?.resumeFromTrash ? undefined : task.images,
 					startInPlanMode: options?.resumeFromTrash ? undefined : task.startInPlanMode,
+					skipPlanner: task.skipPlanner,
 					resumeFromTrash: options?.resumeFromTrash,
 					restart: options?.restart,
 					baseRef: task.baseRef,

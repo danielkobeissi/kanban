@@ -16,6 +16,7 @@ export interface RuntimeCreateTaskInput {
 	title?: string;
 	prompt: string;
 	startInPlanMode?: boolean;
+	skipPlanner?: boolean;
 	autoReviewEnabled?: boolean;
 	autoReviewMode?: RuntimeTaskAutoReviewMode;
 	images?: RuntimeTaskImage[];
@@ -309,6 +310,7 @@ export function addTaskToColumn(
 		title: resolveTaskTitle(input.title, prompt),
 		prompt,
 		startInPlanMode: Boolean(input.startInPlanMode),
+		...(input.skipPlanner ? { skipPlanner: true } : {}),
 		autoReviewEnabled: Boolean(input.autoReviewEnabled),
 		autoReviewMode: normalizeTaskAutoReviewMode(input.autoReviewMode),
 		images: cloneTaskImages(input.images),

@@ -135,6 +135,8 @@ export const runtimeBoardCardSchema = z
 		title: z.string().optional(),
 		prompt: z.string(),
 		startInPlanMode: z.boolean(),
+		/** The prompt already says where to look, so the planner stage is not run. */
+		skipPlanner: z.boolean().optional(),
 		autoReviewEnabled: z.boolean().optional(),
 		autoReviewMode: runtimeTaskAutoReviewModeSchema.optional(),
 		images: z.array(runtimeTaskImageSchema).optional(),
@@ -1100,6 +1102,7 @@ export const runtimeTaskSessionStartRequestSchema = z.object({
 	taskTitle: z.string().optional(),
 	images: z.array(runtimeTaskImageSchema).optional(),
 	startInPlanMode: z.boolean().optional(),
+	skipPlanner: z.boolean().optional(),
 	mode: runtimeTaskSessionModeSchema.optional(),
 	resumeFromTrash: z.boolean().optional(),
 	/** Replace the task's current agent session (stuck or stopped) with a fresh one in the same worktree. */

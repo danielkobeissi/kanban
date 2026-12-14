@@ -234,7 +234,12 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 					? ""
 					: await readProjectRules(workspaceScope.workspacePath);
 				let executorPrompt = kickoffPrompt;
-				if (plannerSettings.enabled && !body.resumeFromTrash && !isHomeAgentSessionId(body.taskId)) {
+				if (
+					plannerSettings.enabled &&
+					!body.skipPlanner &&
+					!body.resumeFromTrash &&
+					!isHomeAgentSessionId(body.taskId)
+				) {
 					deps.setTaskPlanningSummary?.(
 						workspaceScope,
 						body.taskId,
