@@ -119,18 +119,21 @@ function TaskStateHookRow({
 			</NativeSelect>
 			<NativeSelect
 				value={hook.state}
-				onChange={(event) => onChange(toSupportedHook({ ...hook, state: event.target.value as RuntimeTaskState }))}
+				onChange={(event) => {
+					const state = event.target.value as RuntimeTaskState;
+					// The task agent is gone once a task is Done, so such an instruction goes to the Kanban Agent.
+					const needsKanbanAgent = isTaskAgentInstruction && !TASK_AGENT_INSTRUCTION_STATES.has(state);
+					onChange(toSupportedHook({ ...hook, state, ...(needsKanbanAgent ? { target: "kanban_agent" } : {}) }));
+				}}
 				disabled={fieldsDisabled}
 				aria-label="Task state"
 				style={{ minWidth: 130 }}
 			>
 				{TASK_STATE_OPTIONS.map((option) => (
-					<option
-						key={option.value}
-						value={option.value}
-						disabled={isTaskAgentInstruction && !TASK_AGENT_INSTRUCTION_STATES.has(option.value)}
-					>
-						{option.label}
+					<option key={option.value} value={option.value}>
+						{isTaskAgentInstruction && !TASK_AGENT_INSTRUCTION_STATES.has(option.value)
+							? `${option.label} (Kanban Agent)`
+							: option.label}
 					</option>
 				))}
 			</NativeSelect>
