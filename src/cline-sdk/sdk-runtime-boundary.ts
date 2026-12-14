@@ -24,12 +24,21 @@ import {
 	type UserInstructionConfigService,
 } from "@clinebot/core";
 import type { AgentTool } from "@clinebot/shared";
+import { getDefaultShell, getShellArgs } from "@clinebot/shared";
 import { CLINE_BUILTIN_SLASH_COMMANDS } from "./cline-slash-commands";
 import { getCliTelemetryService } from "./cline-telemetry-service";
 
 export { TelemetryLoggerSink, TelemetryService } from "@clinebot/core";
 
 export type { AgentTool };
+export type ClineSdkBashExecutor = NonNullable<
+	NonNullable<Parameters<typeof createBuiltinTools>[0]>["executors"]
+>["bash"] &
+	object;
+export function getClineSdkShellCommand(command: string): { executable: string; args: string[] } {
+	const executable = getDefaultShell(process.platform);
+	return { executable, args: getShellArgs(executable, command) };
+}
 // A function, not an alias: tests mock the SDK without this export.
 export function createClineSdkBuiltinTools(options: Parameters<typeof createBuiltinTools>[0]): AgentTool[] {
 	return createBuiltinTools(options);
