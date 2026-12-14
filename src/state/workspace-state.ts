@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { readFile, realpath, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -22,12 +23,15 @@ import { updateTaskDependencies } from "../core/task-board-mutations";
 import { type LockRequest, lockedFileSystem } from "../fs/locked-file-system";
 import { runGit } from "../workspace/git-utils";
 import {
+	activateChat,
+	adoptSharedSession,
 	assignTasksToChat,
 	EMPTY_KANBAN_CHATS,
 	ensureActiveChat,
 	type KanbanChatsFile,
 	kanbanChatsFileSchema,
 	listKanbanChats,
+	noteChatMessage,
 	startNextChat,
 } from "./kanban-chats";
 
@@ -357,7 +361,7 @@ export async function loadKanbanChats(cwd: string): Promise<RuntimeKanbanChat[]>
 	const context = await loadWorkspaceContext(cwd);
 	const chats = await lockedFileSystem.withLock(getWorkspaceDirectoryLockRequest(context.workspaceId), async () => {
 		const stored = await readKanbanChats(context.workspaceId);
-		const current = ensureActiveChat(stored);
+		const current = adoptSharedSession(ensureActiveChat(stored));
 		if (current !== stored) {
 			await writeKanbanChats(context.workspaceId, current);
 		}
@@ -382,13 +386,49 @@ export async function loadKanbanChatMessages(cwd: string, chatId: string): Promi
 	return parsed.success ? parsed.data : [];
 }
 
+async function updateKanbanChats(workspaceId: string, update: (file: KanbanChatsFile) => KanbanChatsFile) {
+	await lockedFileSystem.withLock(getWorkspaceDirectoryLockRequest(workspaceId), async () => {
+		const stored = await readKanbanChats(workspaceId);
+		const next = update(stored);
+		if (next !== stored) {
+			await writeKanbanChats(workspaceId, next);
+		}
+	});
+}
+
+export async function activateKanbanChat(cwd: string, chatId: string): Promise<void> {
+	const context = await loadWorkspaceContext(cwd);
+	await updateKanbanChats(context.workspaceId, (file) => activateChat(file, chatId));
+}
+
+/** `chatId` is the one in the agent's session id; null for the shared session. */
+export async function noteKanbanChatMessage(cwd: string, chatId: string | null, text: string): Promise<void> {
+	const context = await loadWorkspaceContext(cwd);
+	await updateKanbanChats(context.workspaceId, (file) => noteChatMessage(file, chatId, text));
+}
+
+/** The chat that uses the shared session, for that session's system prompt. */
+export function readSharedKanbanChatIdSync(workspaceId: string): string | null {
+	try {
+		const path = join(getWorkspaceDirectoryPath(workspaceId), CHATS_FILENAME);
+		const parsed = kanbanChatsFileSchema.safeParse(JSON.parse(readFileSync(path, "utf8")));
+		return parsed.success ? (parsed.data.chats.find((chat) => chat.sharedSession)?.id ?? null) : null;
+	} catch {
+		return null;
+	}
+}
+
 /** Starts a new chat, saving `messages`, the conversation being left, so History can show it. */
-export async function startKanbanChat(cwd: string, messages: RuntimeKanbanChatMessage[]): Promise<void> {
+export async function startKanbanChat(
+	cwd: string,
+	messages: RuntimeKanbanChatMessage[],
+	options: { keepCurrent?: boolean } = {},
+): Promise<void> {
 	const context = await loadWorkspaceContext(cwd);
 	await lockedFileSystem.withLock(getWorkspaceDirectoryLockRequest(context.workspaceId), async () => {
 		const board = await readWorkspaceBoard(context.workspaceId);
 		const chats = await readKanbanChats(context.workspaceId);
-		const next = startNextChat(board, chats, messages);
+		const next = startNextChat(board, chats, messages, Date.now(), options.keepCurrent === true);
 		if (next.transcriptChatId) {
 			await lockedFileSystem.writeJsonFileAtomic(
 				getKanbanChatTranscriptPath(context.workspaceId, next.transcriptChatId),

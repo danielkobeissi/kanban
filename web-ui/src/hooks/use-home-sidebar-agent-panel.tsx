@@ -2,7 +2,7 @@
 // It decides whether the synthetic home session should render native Cline
 // chat or a terminal panel and wires that surface to shared runtime actions.
 import type { ReactElement } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { AgentTerminalPanel } from "@/components/detail-panels/agent-terminal-panel";
 import { ClineAgentChatPanel } from "@/components/detail-panels/cline-agent-chat-panel";
@@ -23,6 +23,7 @@ import type {
 	RuntimeTaskChatMessage,
 	RuntimeTaskSessionSummary,
 } from "@/runtime/types";
+import { getKanbanChatStates } from "@/state/kanban-chat-states";
 import { useTerminalThemeColors } from "@/terminal/theme-colors";
 
 interface UseHomeSidebarAgentPanelInput {
@@ -35,16 +36,6 @@ interface UseHomeSidebarAgentPanelInput {
 	latestTaskChatMessage: RuntimeStateStreamTaskChatMessage | null;
 	taskChatMessagesByTaskId: Record<string, RuntimeTaskChatMessage[]>;
 	chatBoard: KanbanChatBoard;
-}
-
-async function stopHomeSidebarTaskSession(workspaceId: string, taskId: string): Promise<void> {
-	try {
-		await getRuntimeTrpcClient(workspaceId).runtime.stopTaskSession.mutate({
-			taskId,
-		});
-	} catch {
-		// Ignore stop errors during stale-session cleanup.
-	}
 }
 
 export function useHomeSidebarAgentPanel({
@@ -86,6 +77,7 @@ export function useHomeSidebarAgentPanel({
 	}, [sessionSummaries, taskSessions]);
 	const { panelMode, taskId } = useHomeAgentSession({
 		currentProjectId,
+		chat: chatBoard.activeChat,
 		runtimeProjectConfig,
 		workspaceGit,
 		clineSessionContextVersion,
@@ -93,11 +85,6 @@ export function useHomeSidebarAgentPanel({
 		setSessionSummaries,
 		upsertSessionSummary,
 	});
-	const currentTaskIdRef = useRef<string | null>(null);
-
-	useEffect(() => {
-		currentTaskIdRef.current = taskId;
-	}, [taskId]);
 	const { sendTaskChatMessage, loadTaskChatMessages, cancelTaskChatTurn } = useClineChatRuntimeActions({
 		currentProjectId,
 		onSessionSummary: upsertSessionSummary,
@@ -120,17 +107,13 @@ export function useHomeSidebarAgentPanel({
 	const handleSendHomeClineChatMessage = useCallback(
 		async (messageTaskId: string, text: string, options?: { mode?: "act" | "plan" }) => {
 			const result = await sendTaskChatMessage(messageTaskId, text, options);
-			if (!result.ok) {
-				return result;
-			}
-			if (currentProjectId) {
-				if (currentTaskIdRef.current !== messageTaskId) {
-					await stopHomeSidebarTaskSession(currentProjectId, messageTaskId);
-				}
+			if (result.ok) {
+				// The chat's first message titles it in History.
+				chatBoard.refreshChats();
 			}
 			return result;
 		},
-		[currentProjectId, sendTaskChatMessage],
+		[chatBoard.refreshChats, sendTaskChatMessage],
 	);
 
 	const handleLoadHomeClineChatMessages = useCallback(
@@ -143,27 +126,19 @@ export function useHomeSidebarAgentPanel({
 		[cancelTaskChatTurn],
 	);
 
+	// A new chat gets its own session; the one left keeps running.
 	const handleNewChat = useCallback(async () => {
-		if (!currentProjectId || !taskId) {
+		if (!currentProjectId) {
 			return;
 		}
-		if (panelMode === "chat") {
-			// The runtime starts the new chat when it clears the Cline conversation.
-			const result = await sendTaskChatMessage(taskId, "/clear");
-			if (!result.ok) {
-				throw new Error(result.message ?? "Could not clear the conversation.");
-			}
-			return;
-		}
-		const client = getRuntimeTrpcClient(currentProjectId);
-		await client.workspace.startKanbanChat.mutate();
-		// Codex calls its "new conversation" command /new; the other CLIs use /clear.
-		const command = runtimeProjectConfig?.selectedAgentId === "codex" ? "/new" : "/clear";
-		await client.runtime.sendTaskSessionInput.mutate({ taskId, text: command });
-		// Sent apart from the command, or the CLI reads both as one paste and does not run it.
-		await new Promise((resolve) => window.setTimeout(resolve, 200));
-		await client.runtime.sendTaskSessionInput.mutate({ taskId, text: "\r" });
-	}, [currentProjectId, panelMode, runtimeProjectConfig?.selectedAgentId, sendTaskChatMessage, taskId]);
+		await getRuntimeTrpcClient(currentProjectId).workspace.startKanbanChat.mutate({
+			keepCurrent: panelMode === "terminal",
+		});
+	}, [currentProjectId, panelMode]);
+	const chatStates = useMemo(
+		() => getKanbanChatStates(chatBoard.chats, effectiveSessionSummaries, currentProjectId),
+		[chatBoard.chats, currentProjectId, effectiveSessionSummaries],
+	);
 
 	if (hasNoProjects || !currentProjectId) {
 		return null;
@@ -180,7 +155,12 @@ export function useHomeSidebarAgentPanel({
 	// The Kanban Agent's surface, with its chat history and "New chat" above it.
 	const withChatToolbar = (panel: ReactElement) => (
 		<div className="flex min-h-0 w-full flex-1 flex-col gap-1">
-			<KanbanChatToolbar workspaceId={currentProjectId} onNewChat={handleNewChat} chatBoard={chatBoard} />
+			<KanbanChatToolbar
+				workspaceId={currentProjectId}
+				onNewChat={handleNewChat}
+				chatBoard={chatBoard}
+				chatStates={chatStates}
+			/>
 			{panel}
 		</div>
 	);

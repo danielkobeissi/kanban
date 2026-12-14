@@ -49,11 +49,11 @@ import {
 	parseTaskSessionStartRequest,
 	parseTaskSessionStopRequest,
 } from "../core/api-validation";
-import { isHomeAgentSessionId } from "../core/home-agent-session";
+import { isHomeAgentSessionId, parseHomeAgentSessionId } from "../core/home-agent-session";
 import { buildTaskRestartPrompt } from "../core/task-session-staleness";
 import { resolveTaskTitle } from "../core/task-title.js";
 import { openInBrowser } from "../server/browser";
-import { startKanbanChat } from "../state/workspace-state";
+import { noteKanbanChatMessage, startKanbanChat } from "../state/workspace-state";
 import { buildRuntimeConfigResponse, resolveAgentCommand } from "../terminal/agent-registry";
 import type { TerminalSessionManager } from "../terminal/session-manager";
 import type { TaskStateHookService } from "../workflow/task-state-hooks";
@@ -732,6 +732,15 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 						summary,
 						message: null,
 					};
+				}
+				const homeSession = parseHomeAgentSessionId(body.taskId);
+				if (homeSession) {
+					try {
+						// Lists the chat in History under its first message.
+						await noteKanbanChatMessage(workspaceScope.workspacePath, homeSession.chatId, body.text);
+					} catch {
+						// History is a convenience; the message still goes to the agent.
+					}
 				}
 				const requestedMode = body.mode;
 				if (!isHomeAgentSessionId(body.taskId) && !clineTaskSessionService.canContinueTaskSession(body.taskId)) {

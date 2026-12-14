@@ -53,8 +53,10 @@ import type {
 	RuntimeGitSyncResponse,
 	RuntimeHookIngestRequest,
 	RuntimeHookIngestResponse,
+	RuntimeKanbanChatActivateRequest,
 	RuntimeKanbanChatMessagesRequest,
 	RuntimeKanbanChatMessagesResponse,
+	RuntimeKanbanChatStartRequest,
 	RuntimeKanbanChatsResponse,
 	RuntimeOpenFileRequest,
 	RuntimeOpenFileResponse,
@@ -153,8 +155,10 @@ import {
 	runtimeGitSyncResponseSchema,
 	runtimeHookIngestRequestSchema,
 	runtimeHookIngestResponseSchema,
+	runtimeKanbanChatActivateRequestSchema,
 	runtimeKanbanChatMessagesRequestSchema,
 	runtimeKanbanChatMessagesResponseSchema,
+	runtimeKanbanChatStartRequestSchema,
 	runtimeKanbanChatsResponseSchema,
 	runtimeOpenFileRequestSchema,
 	runtimeOpenFileResponseSchema,
@@ -325,7 +329,14 @@ export interface RuntimeTrpcContext {
 			input: RuntimeKanbanChatMessagesRequest,
 		) => Promise<RuntimeKanbanChatMessagesResponse>;
 		loadKanbanChats: (scope: RuntimeTrpcWorkspaceScope) => Promise<RuntimeKanbanChatsResponse>;
-		startKanbanChat: (scope: RuntimeTrpcWorkspaceScope) => Promise<RuntimeKanbanChatsResponse>;
+		activateKanbanChat: (
+			scope: RuntimeTrpcWorkspaceScope,
+			input: RuntimeKanbanChatActivateRequest,
+		) => Promise<RuntimeKanbanChatsResponse>;
+		startKanbanChat: (
+			scope: RuntimeTrpcWorkspaceScope,
+			input: RuntimeKanbanChatStartRequest,
+		) => Promise<RuntimeKanbanChatsResponse>;
 		loadGitSummary: (
 			scope: RuntimeTrpcWorkspaceScope,
 			input: RuntimeTaskWorkspaceInfoRequest | null,
@@ -717,9 +728,18 @@ export const runtimeAppRouter = t.router({
 			.query(async ({ ctx, input }) => {
 				return await ctx.workspaceApi.loadKanbanChatMessages(ctx.workspaceScope, input);
 			}),
-		startKanbanChat: workspaceProcedure.output(runtimeKanbanChatsResponseSchema).mutation(async ({ ctx }) => {
-			return await ctx.workspaceApi.startKanbanChat(ctx.workspaceScope);
-		}),
+		activateKanbanChat: workspaceProcedure
+			.input(runtimeKanbanChatActivateRequestSchema)
+			.output(runtimeKanbanChatsResponseSchema)
+			.mutation(async ({ ctx, input }) => {
+				return await ctx.workspaceApi.activateKanbanChat(ctx.workspaceScope, input);
+			}),
+		startKanbanChat: workspaceProcedure
+			.input(runtimeKanbanChatStartRequestSchema)
+			.output(runtimeKanbanChatsResponseSchema)
+			.mutation(async ({ ctx, input }) => {
+				return await ctx.workspaceApi.startKanbanChat(ctx.workspaceScope, input);
+			}),
 		getState: workspaceProcedure.output(runtimeWorkspaceStateResponseSchema).query(async ({ ctx }) => {
 			return await ctx.workspaceApi.loadState(ctx.workspaceScope);
 		}),

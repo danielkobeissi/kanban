@@ -13,8 +13,13 @@ export const kanbanChatsFileSchema = z.object({
 			createdAt: z.number(),
 			/** Its conversation was saved when it was left. */
 			hasMessages: z.boolean().optional(),
+			/** The agent has been talked to in this chat. */
+			hasConversation: z.boolean().optional(),
+			/** It keeps the session every chat used before each had its own. */
+			sharedSession: z.boolean().optional(),
 		}),
 	),
+	sessionsPerChat: z.boolean().optional(),
 });
 export type KanbanChatsFile = z.infer<typeof kanbanChatsFileSchema>;
 
@@ -37,7 +42,40 @@ export function ensureActiveChat(file: KanbanChatsFile, now: number = Date.now()
 		return file;
 	}
 	const id = createChatId(now);
-	return { activeChatId: id, chats: [...file.chats, { id, title: null, createdAt: now }] };
+	return { ...file, activeChatId: id, chats: [...file.chats, { id, title: null, createdAt: now }] };
+}
+
+/** Once, gives the current chat the single session used before, so its conversation is kept. */
+export function adoptSharedSession(file: KanbanChatsFile): KanbanChatsFile {
+	if (file.sessionsPerChat || !file.activeChatId) {
+		return file;
+	}
+	return {
+		...file,
+		sessionsPerChat: true,
+		chats: file.chats.map((chat) => (chat.id === file.activeChatId ? { ...chat, sharedSession: true } : chat)),
+	};
+}
+
+/** Switches to another chat. The one left keeps its session. Unknown ids change nothing. */
+export function activateChat(file: KanbanChatsFile, chatId: string): KanbanChatsFile {
+	if (file.activeChatId === chatId || !file.chats.some((chat) => chat.id === chatId)) {
+		return file;
+	}
+	return { ...file, activeChatId: chatId };
+}
+
+/** Records that a chat's agent was talked to, titling it after the first message. Null: the shared session. */
+export function noteChatMessage(file: KanbanChatsFile, chatId: string | null, text: string): KanbanChatsFile {
+	const target = file.chats.find((chat) => (chatId ? chat.id === chatId : chat.sharedSession));
+	const title = target?.title ?? toTitle(text);
+	if (!target || (target.hasConversation && target.title === title)) {
+		return file;
+	}
+	return {
+		...file,
+		chats: file.chats.map((chat) => (chat === target ? { ...chat, title, hasConversation: true } : chat)),
+	};
 }
 
 /**
@@ -79,16 +117,19 @@ export interface NextChat {
 /**
  * Makes a new chat the current one, naming the one being left after its first message. A current
  * chat with neither tasks nor a conversation is reused, so "New chat" twice leaves no empty entries.
+ * `leftHasConversation`: the caller knows the agent was used, though no messages can be read.
  */
 export function startNextChat(
 	board: RuntimeBoardData,
 	file: KanbanChatsFile,
 	messages: readonly RuntimeKanbanChatMessage[],
 	now: number = Date.now(),
+	leftHasConversation = false,
 ): NextChat {
 	const hasTasks = board.columns.some((column) => column.cards.some((card) => card.chatId === file.activeChatId));
 	const hasMessages = messages.length > 0;
-	if (file.activeChatId && !hasTasks && !hasMessages) {
+	const active = file.chats.find((chat) => chat.id === file.activeChatId);
+	if (file.activeChatId && !hasTasks && !hasMessages && !leftHasConversation && !active?.hasConversation) {
 		return { file, transcriptChatId: null };
 	}
 	// A conversation that never created a task has no chat record yet.
@@ -101,11 +142,17 @@ export function startNextChat(
 	const id = createChatId(now);
 	return {
 		file: {
+			...file,
 			activeChatId: id,
 			chats: [
 				...chats.map((chat) =>
 					chat.id === leftId
-						? { ...chat, title: chat.title ?? title, ...(hasMessages ? { hasMessages: true } : {}) }
+						? {
+								...chat,
+								title: chat.title ?? title,
+								...(hasMessages ? { hasMessages: true } : {}),
+								...(leftHasConversation ? { hasConversation: true } : {}),
+							}
 						: chat,
 				),
 				{ id, title: null, createdAt: now },
@@ -138,6 +185,8 @@ export function listKanbanChats(board: RuntimeBoardData, file: KanbanChatsFile):
 			createdAt: chat.createdAt,
 			isActive: chat.id === file.activeChatId,
 			hasMessages: chat.hasMessages === true,
+			sessionChatId: chat.sharedSession ? null : chat.id,
+			hasConversation: chat.hasConversation === true,
 			tasks,
 		};
 	});
@@ -149,8 +198,10 @@ export function listKanbanChats(board: RuntimeBoardData, file: KanbanChatsFile):
 			createdAt: 0,
 			isActive: false,
 			hasMessages: false,
+			sessionChatId: null,
+			hasConversation: false,
 			tasks: earlier,
 		});
 	}
-	return chats.filter((chat) => chat.isActive || chat.hasMessages || chat.tasks.length > 0);
+	return chats.filter((chat) => chat.isActive || chat.hasMessages || chat.hasConversation || chat.tasks.length > 0);
 }

@@ -173,6 +173,7 @@ function HookHarness({
 	onSnapshot,
 	workspaceGit = DEFAULT_WORKSPACE_GIT,
 	seedSessionSummary = false,
+	sessionChatId = null,
 }: {
 	config: RuntimeConfigResponse | null;
 	clineSessionContextVersion?: number;
@@ -180,6 +181,7 @@ function HookHarness({
 	onSnapshot: (snapshot: HookSnapshot) => void;
 	workspaceGit?: RuntimeGitRepositoryInfo | null;
 	seedSessionSummary?: boolean;
+	sessionChatId?: string | null;
 }): null {
 	const [sessionSummaries, setSessionSummaries] = useState<Record<string, RuntimeTaskSessionSummary>>({});
 	const upsertSessionSummary = useCallback((summary: RuntimeTaskSessionSummary) => {
@@ -190,6 +192,7 @@ function HookHarness({
 	}, []);
 	const result = useHomeAgentSession({
 		currentProjectId,
+		chat: { sessionChatId },
 		runtimeProjectConfig: config,
 		workspaceGit,
 		clineSessionContextVersion,
@@ -311,6 +314,41 @@ describe("useHomeAgentSession", () => {
 			taskId: initialTaskId,
 		});
 		expect(rotatedSnapshot.sessionKeys).toEqual([rotatedSnapshot.taskId]);
+	});
+
+	it("keeps each chat's session running when the chat changes, and ends them all with the agent", async () => {
+		let latestSnapshot: HookSnapshot | null = null;
+		const render = async (sessionChatId: string | null, config = createRuntimeConfig()) => {
+			await act(async () => {
+				root.render(
+					<HookHarness
+						config={config}
+						currentProjectId="workspace-1"
+						sessionChatId={sessionChatId}
+						onSnapshot={(snapshot) => {
+							latestSnapshot = snapshot;
+						}}
+					/>,
+				);
+				await createFlushPromises();
+			});
+		};
+
+		await render(null);
+		await render("chat-2");
+		expect(requireSnapshot(latestSnapshot).taskId).toBe("__home_agent__:workspace-1:chat-2:codex");
+		await render(null);
+
+		expect(startTaskSessionMutateMock).toHaveBeenCalledTimes(2);
+		expect(stopTaskSessionMutateMock).not.toHaveBeenCalled();
+		expect(requireSnapshot(latestSnapshot).sessionKeys).toHaveLength(2);
+
+		await render(null, createRuntimeConfig({ selectedAgentId: "claude", effectiveCommand: "claude" }));
+
+		expect(stopTaskSessionMutateMock.mock.calls.map(([call]) => (call as { taskId: string }).taskId).sort()).toEqual([
+			"__home_agent__:workspace-1:chat-2:codex",
+			"__home_agent__:workspace-1:codex",
+		]);
 	});
 
 	it("does not restart the home terminal session on a no-op rerender", async () => {

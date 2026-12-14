@@ -5,8 +5,10 @@ import { KanbanChatTranscript } from "@/components/kanban-chats/kanban-chat-tran
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { Dialog, DialogBody, DialogHeader } from "@/components/ui/dialog";
+import { Spinner } from "@/components/ui/spinner";
 import type { KanbanChatBoard } from "@/hooks/use-kanban-chat-board";
 import type { RuntimeKanbanChat } from "@/runtime/types";
+import type { KanbanChatStates } from "@/state/kanban-chat-states";
 
 function describeChat(chat: RuntimeKanbanChat): string {
 	const when = chat.isActive
@@ -22,11 +24,13 @@ export function KanbanChatHistoryDialog({
 	onOpenChange,
 	workspaceId,
 	chatBoard,
+	chatStates,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	workspaceId: string;
 	chatBoard: KanbanChatBoard;
+	chatStates: KanbanChatStates;
 }): React.ReactElement {
 	const [readingChat, setReadingChat] = useState<RuntimeKanbanChat | null>(null);
 	const { chats, viewedChat, selectChat, refreshChats } = chatBoard;
@@ -62,8 +66,15 @@ export function KanbanChatHistoryDialog({
 										onOpenChange(false);
 									}}
 								>
-									<span className="block truncate text-[13px] text-text-primary">
-										{chat.title ?? "New chat"}
+									<span className="flex items-center gap-2 text-[13px] text-text-primary">
+										<span className="min-w-0 truncate">{chat.title ?? "New chat"}</span>
+										{chatStates[chat.id] === "running" ? (
+											<span className="flex shrink-0 items-center gap-1 text-xs text-status-blue">
+												<Spinner size={12} /> Working
+											</span>
+										) : chatStates[chat.id] === "waiting" ? (
+											<span className="shrink-0 text-xs text-status-orange">Waiting for you</span>
+										) : null}
 									</span>
 									<span className="block text-xs text-text-tertiary">{describeChat(chat)}</span>
 								</button>

@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { RuntimeBoardCard, RuntimeBoardData } from "../../src/core/api-contract";
 import { EARLIER_TASKS_CHAT_ID } from "../../src/core/task-board-mutations";
-import { assignTasksToChat, EMPTY_KANBAN_CHATS, listKanbanChats, startNextChat } from "../../src/state/kanban-chats";
+import {
+	activateChat,
+	adoptSharedSession,
+	assignTasksToChat,
+	EMPTY_KANBAN_CHATS,
+	listKanbanChats,
+	noteChatMessage,
+	startNextChat,
+} from "../../src/state/kanban-chats";
 
 function card(id: string, chatId?: string): RuntimeBoardCard {
 	return {
@@ -86,5 +94,34 @@ describe("kanban chats", () => {
 			hasMessages: true,
 			tasks: [],
 		});
+	});
+
+	it("keeps the old shared session for the chat that was current, once", () => {
+		const first = assignTasksToChat(board(), board(card("a")), EMPTY_KANBAN_CHATS, 10);
+		const adopted = adoptSharedSession(first.file);
+		const next = startNextChat(first.board, adopted, [], 20).file;
+
+		expect(adoptSharedSession(next)).toBe(next);
+		expect(listKanbanChats(first.board, next).map((chat) => chat.sessionChatId)).toEqual([next.activeChatId, null]);
+	});
+
+	it("lists a chat whose agent is in use, and switches back to it", () => {
+		const first = assignTasksToChat(board(), board(card("a")), EMPTY_KANBAN_CHATS, 10);
+		const second = startNextChat(first.board, first.file, [], 20).file;
+		const secondId = second.activeChatId ?? "";
+		const used = noteChatMessage(second, secondId, "Build the login page\nwith tests");
+		const third = startNextChat(first.board, used, [], 30).file;
+
+		expect(third.activeChatId).not.toBe(secondId);
+		expect(listKanbanChats(first.board, third).map((chat) => chat.title)).toContain("Build the login page");
+		expect(activateChat(third, secondId).activeChatId).toBe(secondId);
+		expect(activateChat(third, "made-up")).toBe(third);
+	});
+
+	it("does not reuse the current chat when its terminal agent may have a conversation", () => {
+		const first = startNextChat(board(), { activeChatId: null, chats: [] }, [], 10, true).file;
+		const second = startNextChat(board(), first, [], 20, true).file;
+		expect(second.activeChatId).not.toBe(first.activeChatId);
+		expect(listKanbanChats(board(), second)).toHaveLength(2);
 	});
 });

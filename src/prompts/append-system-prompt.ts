@@ -4,10 +4,11 @@ import packageJson from "../../package.json" with { type: "json" };
 
 import { buildProjectRulesPromptSection, readProjectRulesSync } from "../config/project-rules";
 import type { RuntimeAgentId } from "../core/api-contract";
-import { isHomeAgentSessionId } from "../core/home-agent-session";
+import { isHomeAgentSessionId, parseHomeAgentSessionId } from "../core/home-agent-session";
 import { resolveKanbanCommandParts } from "../core/kanban-command";
 import { buildShellCommandLine } from "../core/shell";
 import { TASK_SESSION_STALE_AFTER_MS } from "../core/task-session-staleness";
+import { readSharedKanbanChatIdSync } from "../state/workspace-state";
 import { detectAutoUpdateInstallation, UpdatePackageManager } from "../update/update";
 
 const TASK_SESSION_STALE_AFTER_MINUTES = Math.round(TASK_SESSION_STALE_AFTER_MS / 60_000);
@@ -344,5 +345,11 @@ export function resolveHomeAgentAppendSystemPrompt(
 				"Follow them, and write task prompts that respect them. Kanban also gives them to every task's planner, agent and reviewer.",
 			)
 		: "";
-	return rulesSection ? `${prompt}\n${rulesSection}\n` : prompt;
+	const session = parseHomeAgentSessionId(taskId);
+	const chatId = session ? (session.chatId ?? readSharedKanbanChatIdSync(session.workspaceId)) : null;
+	// Several chats run at once, so the agent names its own rather than relying on the one on screen.
+	const chatSection = chatId
+		? `\n# Your chat\n\nPass \`--chat-id ${chatId}\` to every \`task create\` command, so the task appears on this chat's board.\n`
+		: "";
+	return `${prompt}${chatSection}${rulesSection ? `\n${rulesSection}\n` : ""}`;
 }

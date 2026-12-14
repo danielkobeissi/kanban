@@ -1,6 +1,7 @@
 import { EARLIER_TASKS_CHAT_ID } from "@runtime-task-state";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { showAppToast } from "@/components/app-toaster";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
 import type { RuntimeKanbanChat } from "@/runtime/types";
 import { useTrpcQuery } from "@/runtime/use-trpc-query";
@@ -10,6 +11,8 @@ import type { BoardData } from "@/types";
 export interface KanbanChatBoard {
 	chats: RuntimeKanbanChat[];
 	viewedChat: RuntimeKanbanChat | null;
+	/** The chat the agent panel talks in. */
+	activeChat: RuntimeKanbanChat | null;
 	isViewingPastChat: boolean;
 	/** The tasks the board shows; null shows all of them, while the chats are unknown. */
 	visibleTaskIds: ReadonlySet<string> | null;
@@ -62,6 +65,25 @@ export function useKanbanChatBoard({
 		[chats],
 	);
 
+	// Picking a chat switches the agent to it. "Earlier tasks" has no agent, only a board.
+	const selectChat = useCallback(
+		(chatId: string | null) => {
+			if (!chatId || chatId === EARLIER_TASKS_CHAT_ID || !workspaceId) {
+				setSelectedChatId(chatId);
+				return;
+			}
+			setSelectedChatId(null);
+			void getRuntimeTrpcClient(workspaceId)
+				.workspace.activateKanbanChat.mutate({ chatId })
+				.then(refreshChats)
+				.catch((error: unknown) => {
+					const message = error instanceof Error ? error.message : String(error);
+					showAppToast({ intent: "danger", message: `Could not open the chat: ${message}` });
+				});
+		},
+		[refreshChats, workspaceId],
+	);
+
 	const visibleTaskIds = useMemo(() => {
 		if (!viewedChatId) {
 			return null;
@@ -87,7 +109,8 @@ export function useKanbanChatBoard({
 		hiddenActiveTaskCount: hiddenColumns
 			.filter((column) => column.id === "in_progress" || column.id === "review")
 			.reduce((total, column) => total + column.count, 0),
-		selectChat: setSelectedChatId,
+		activeChat,
+		selectChat,
 		refreshChats,
 	};
 }

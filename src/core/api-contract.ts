@@ -1115,9 +1115,23 @@ export const runtimeKanbanChatSchema = z.object({
 	isActive: z.boolean(),
 	/** A saved conversation can be read. */
 	hasMessages: z.boolean(),
+	/** Names this chat's agent session; null for the one that keeps the old shared session. */
+	sessionChatId: z.string().nullable(),
+	hasConversation: z.boolean(),
 	tasks: z.array(z.object({ id: z.string(), title: z.string(), columnId: runtimeBoardColumnIdSchema })),
 });
 export type RuntimeKanbanChat = z.infer<typeof runtimeKanbanChatSchema>;
+
+export const runtimeKanbanChatActivateRequestSchema = z.object({ chatId: z.string() });
+export type RuntimeKanbanChatActivateRequest = z.infer<typeof runtimeKanbanChatActivateRequestSchema>;
+
+export const runtimeKanbanChatStartRequestSchema = z
+	.object({
+		/** The agent's conversation cannot be read (a terminal), so never reuse the current chat. */
+		keepCurrent: z.boolean().optional(),
+	})
+	.optional();
+export type RuntimeKanbanChatStartRequest = z.infer<typeof runtimeKanbanChatStartRequestSchema>;
 
 export const runtimeKanbanChatMessageSchema = z.object({
 	role: z.enum(["user", "assistant"]),

@@ -1,9 +1,12 @@
 // Manages the synthetic home agent session lifecycle for the sidebar.
-// It keeps one in-memory session identity stable per workspace while the app
-// stays open and rotates it only when the selected agent configuration
-// meaningfully changes.
+// Each Kanban Agent chat has its own session, and they keep running while another chat is shown.
+// Sessions are only stopped when the selected agent changes.
 
-import { createHomeAgentSessionId, isHomeAgentSessionIdForWorkspace } from "@runtime-home-agent-session";
+import {
+	createHomeAgentSessionId,
+	isHomeAgentSessionIdForWorkspace,
+	parseHomeAgentSessionId,
+} from "@runtime-home-agent-session";
 import type { Dispatch, SetStateAction } from "react";
 import { useEffect, useMemo, useRef } from "react";
 
@@ -23,6 +26,8 @@ interface HomeAgentDescriptor {
 
 interface UseHomeAgentSessionInput {
 	currentProjectId: string | null;
+	/** The current Kanban Agent chat; null while it is loading. */
+	chat: { sessionChatId: string | null } | null;
 	runtimeProjectConfig: RuntimeConfigResponse | null;
 	workspaceGit: RuntimeGitRepositoryInfo | null;
 	clineSessionContextVersion: number;
@@ -90,6 +95,10 @@ function pruneWorkspaceHomeAgentSessions(
 	});
 }
 
+function isSameHomeAgent(left: string, right: string | undefined): boolean {
+	return right !== undefined && parseHomeAgentSessionId(left)?.agentId === parseHomeAgentSessionId(right)?.agentId;
+}
+
 function buildHomeAgentSessionKey(session: HomeAgentSessionIdentity): string {
 	return `${session.workspaceId}:${session.taskId}`;
 }
@@ -109,6 +118,7 @@ async function stopHomeAgentSession(session: HomeAgentSessionIdentity | null): P
 
 export function useHomeAgentSession({
 	currentProjectId,
+	chat,
 	runtimeProjectConfig,
 	workspaceGit,
 	clineSessionContextVersion,
@@ -120,6 +130,8 @@ export function useHomeAgentSession({
 	const homeDescriptorByWorkspaceRef = useRef(new Map<string, HomeAgentWorkspaceDescriptor>());
 	const desiredTaskIdByWorkspaceRef = useRef(new Map<string, string>());
 	const startedSessionKeysRef = useRef(new Set<string>());
+	/** Every chat's session shown so far, so that changing agent can stop them all. */
+	const openedTaskIdsByWorkspaceRef = useRef(new Map<string, Set<string>>());
 	const pendingStartRequestIdsRef = useRef(new Map<string, number>());
 	const previousClineSessionContextVersionByWorkspaceRef = useRef(new Map<string, number>());
 	const nextStartRequestIdRef = useRef(0);
@@ -131,9 +143,10 @@ export function useHomeAgentSession({
 	}, [workspaceGit?.currentBranch, workspaceGit?.defaultBranch]);
 
 	const descriptor = useMemo<HomeAgentDescriptor | null>(() => {
-		if (!currentProjectId || !runtimeProjectConfig) {
+		if (!currentProjectId || !runtimeProjectConfig || !chat) {
 			return null;
 		}
+		const sessionChatId = chat.sessionChatId ?? undefined;
 
 		let panelMode: HomeAgentPanelMode;
 		let descriptorKey: string;
@@ -152,7 +165,9 @@ export function useHomeAgentSession({
 		if (
 			existingDescriptor &&
 			existingDescriptor.descriptorKey === descriptorKey &&
-			existingDescriptor.panelMode === panelMode
+			existingDescriptor.panelMode === panelMode &&
+			existingDescriptor.taskId ===
+				createHomeAgentSessionId(currentProjectId, runtimeProjectConfig.selectedAgentId, sessionChatId)
 		) {
 			return {
 				panelMode,
@@ -161,7 +176,7 @@ export function useHomeAgentSession({
 			};
 		}
 
-		const taskId = createHomeAgentSessionId(currentProjectId, runtimeProjectConfig.selectedAgentId);
+		const taskId = createHomeAgentSessionId(currentProjectId, runtimeProjectConfig.selectedAgentId, sessionChatId);
 		homeDescriptorByWorkspaceRef.current.set(currentProjectId, {
 			descriptorKey,
 			panelMode,
@@ -174,6 +189,8 @@ export function useHomeAgentSession({
 		};
 	}, [
 		currentProjectId,
+		chat?.sessionChatId,
+		chat === null,
 		clineProviderSettings.baseUrl,
 		clineProviderSettings.modelId,
 		clineProviderSettings.reasoningEffort,
@@ -187,7 +204,8 @@ export function useHomeAgentSession({
 	const hasLoadedRuntimeProjectConfig = runtimeProjectConfig !== null;
 
 	useEffect(() => {
-		if (!currentProjectId || !hasLoadedRuntimeProjectConfig) {
+		// While the chat is loading there is no descriptor, which must not stop anything.
+		if (!currentProjectId || !hasLoadedRuntimeProjectConfig || (!descriptorTaskId && !chat)) {
 			return;
 		}
 
@@ -219,22 +237,22 @@ export function useHomeAgentSession({
 		}
 
 		desiredTaskIdByWorkspaceRef.current.set(currentProjectId, descriptorTaskId);
-		pruneWorkspaceHomeAgentSessions(setSessionSummaries, currentProjectId, descriptorTaskId);
-
-		if (!previousTaskId) {
+		const openedTaskIds = openedTaskIdsByWorkspaceRef.current.get(currentProjectId) ?? new Set<string>();
+		openedTaskIdsByWorkspaceRef.current.set(currentProjectId, openedTaskIds.add(descriptorTaskId));
+		if (!previousTaskId || isSameHomeAgent(previousTaskId, descriptorTaskId)) {
+			// Another chat of the same agent: the one left keeps running.
 			return;
 		}
+		pruneWorkspaceHomeAgentSessions(setSessionSummaries, currentProjectId, descriptorTaskId);
 
-		startedSessionKeysRef.current.delete(
-			buildHomeAgentSessionKey({
-				workspaceId: currentProjectId,
-				taskId: previousTaskId,
-			}),
-		);
-		void stopHomeAgentSession({
-			workspaceId: currentProjectId,
-			taskId: previousTaskId,
-		});
+		// The agent changed: every chat's session of the old one ends.
+		for (const taskId of openedTaskIds) {
+			if (!isSameHomeAgent(taskId, descriptorTaskId)) {
+				openedTaskIds.delete(taskId);
+				startedSessionKeysRef.current.delete(buildHomeAgentSessionKey({ workspaceId: currentProjectId, taskId }));
+				void stopHomeAgentSession({ workspaceId: currentProjectId, taskId });
+			}
+		}
 	}, [currentProjectId, descriptorTaskId, hasLoadedRuntimeProjectConfig, setSessionSummaries]);
 
 	// When MCP settings or auth change, the runtime bumps the Cline session context version.
@@ -331,7 +349,7 @@ export function useHomeAgentSession({
 				}
 				pendingStartRequestIdsRef.current.delete(sessionKey);
 
-				if (desiredTaskIdByWorkspaceRef.current.get(session.workspaceId) !== session.taskId) {
+				if (!isSameHomeAgent(session.taskId, desiredTaskIdByWorkspaceRef.current.get(session.workspaceId))) {
 					await stopHomeAgentSession(session);
 					return;
 				}
@@ -363,6 +381,7 @@ export function useHomeAgentSession({
 		return () => {
 			disposedRef.current = true;
 			desiredTaskIdByWorkspaceRef.current.clear();
+			openedTaskIdsByWorkspaceRef.current.clear();
 			homeDescriptorByWorkspaceRef.current.clear();
 			startedSessionKeysRef.current.clear();
 			pendingStartRequestIdsRef.current.clear();
