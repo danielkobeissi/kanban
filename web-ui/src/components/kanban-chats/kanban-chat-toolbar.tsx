@@ -45,7 +45,7 @@ export function KanbanChatToolbar({
 	return (
 		<div className="flex shrink-0 items-center justify-end gap-1">
 			<Button variant="ghost" size="sm" icon={<History size={14} />} onClick={() => setHistoryOpen(true)}>
-				{runningElsewhere > 0 ? `History (${runningElsewhere} running)` : "History"}
+				{runningElsewhere > 0 ? `History (${runningElsewhere})` : "History"}
 			</Button>
 			<Button
 				variant="ghost"
