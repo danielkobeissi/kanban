@@ -72,6 +72,19 @@ describe("task finisher", () => {
 		expect(port.finish).not.toHaveBeenCalled();
 	});
 
+	it("waits before asking to finish again, without reviewing or committing twice", async () => {
+		const finish = vi.fn<TaskFinisherPort["finish"]>().mockResolvedValueOnce(false).mockResolvedValue(true);
+		const { port, tickAt } = setup(() => [candidate()], { finish });
+		await tickAt(0);
+		await tickAt(FINISHER_REVIEW_GRACE_MS);
+		await tickAt(FINISHER_REVIEW_GRACE_MS + 5_000);
+		expect(finish).toHaveBeenCalledTimes(1);
+		await tickAt(FINISHER_REVIEW_GRACE_MS * 2 + 60_000);
+		expect(finish).toHaveBeenCalledTimes(2);
+		expect(port.review).toHaveBeenCalledTimes(1);
+		expect(port.commit).toHaveBeenCalledTimes(1);
+	});
+
 	it("does nothing while the page's review is running", async () => {
 		const { port, tickAt } = setup(() => [candidate()], {
 			review: vi.fn<TaskFinisherPort["review"]>(async () => ({ kind: "busy" })),

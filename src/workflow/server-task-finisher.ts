@@ -50,6 +50,8 @@ interface TaskProgress {
 	busy: boolean;
 	attempts: number;
 	rounds: number;
+	/** The work is on the base branch, so only the move to Done is left. */
+	committed: boolean;
 }
 
 export function isFinishedTurn(summary: RuntimeTaskSessionSummary | null): boolean {
@@ -61,11 +63,23 @@ export function isFinishedTurn(summary: RuntimeTaskSessionSummary | null): boole
 export function createTaskFinisher(port: TaskFinisherPort, now: () => number = Date.now) {
 	const progressByKey = new Map<string, TaskProgress>();
 
+	// A retry waits from the failure: a before-Done hook may have just given an agent work to do.
+	const fail = (progress: TaskProgress): void => {
+		progress.attempts += 1;
+		progress.since = now();
+	};
+
 	const advance = async (candidate: FinisherCandidate, progress: TaskProgress): Promise<void> => {
 		if (candidate.columnId === "in_progress") {
 			port.log(`Moving task ${candidate.taskId} to Review: the board page has not.`);
 			if (!(await port.moveToReview(candidate))) {
-				progress.attempts += 1;
+				fail(progress);
+			}
+			return;
+		}
+		if (progress.committed) {
+			if (!(await port.finish(candidate))) {
+				fail(progress);
 			}
 			return;
 		}
@@ -74,7 +88,7 @@ export function createTaskFinisher(port: TaskFinisherPort, now: () => number = D
 			return;
 		}
 		if (outcome.kind === "failed") {
-			progress.attempts += 1;
+			fail(progress);
 			return;
 		}
 		if (outcome.kind === "changes") {
@@ -88,13 +102,14 @@ export function createTaskFinisher(port: TaskFinisherPort, now: () => number = D
 				`A reviewer agent requested changes before this task can be considered done. Address every point, then finish as before. Do not commit yourself.\n\n<review_feedback>\n${outcome.feedback}\n</review_feedback>`,
 			);
 			if (!sent) {
-				progress.attempts += 1;
+				fail(progress);
 			}
 			return;
 		}
 		port.log(`Committing and finishing task ${candidate.taskId}: the board page has not.`);
-		if (!(await port.commit(candidate)) || !(await port.finish(candidate))) {
-			progress.attempts += 1;
+		progress.committed = await port.commit(candidate);
+		if (!progress.committed || !(await port.finish(candidate))) {
+			fail(progress);
 		}
 	};
 
@@ -115,7 +130,7 @@ export function createTaskFinisher(port: TaskFinisherPort, now: () => number = D
 				continue;
 			}
 			const stopKey = `${candidate.columnId}:${candidate.summary?.lastOutputAt ?? candidate.summary?.startedAt ?? ""}`;
-			const progress = existing ?? { stopKey: "", since: 0, busy: false, attempts: 0, rounds: 0 };
+			const progress = existing ?? { stopKey: "", since: 0, busy: false, attempts: 0, rounds: 0, committed: false };
 			progressByKey.set(key, progress);
 			if (progress.busy) {
 				continue;
@@ -124,6 +139,7 @@ export function createTaskFinisher(port: TaskFinisherPort, now: () => number = D
 				progress.stopKey = stopKey;
 				progress.since = now();
 				progress.attempts = 0;
+				progress.committed = false;
 				continue;
 			}
 			const grace = candidate.columnId === "in_progress" ? FINISHER_MOVE_GRACE_MS : FINISHER_REVIEW_GRACE_MS;
@@ -135,7 +151,7 @@ export function createTaskFinisher(port: TaskFinisherPort, now: () => number = D
 			steps.push(
 				advance(candidate, progress)
 					.catch((error: unknown) => {
-						progress.attempts += 1;
+						fail(progress);
 						port.log(
 							`Could not finish task ${candidate.taskId}: ${error instanceof Error ? error.message : error}`,
 						);
