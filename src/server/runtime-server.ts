@@ -46,11 +46,13 @@ import { createProjectsApi } from "../trpc/projects-api";
 import { createRuntimeApi } from "../trpc/runtime-api";
 import { createWorkspaceApi } from "../trpc/workspace-api";
 import { createAgentInstructionDelivery } from "../workflow/agent-instruction-delivery";
+import { createTaskFinisher } from "../workflow/server-task-finisher";
 import { createTaskStateHookService } from "../workflow/task-state-hooks";
 import { resolveTaskCwd } from "../workspace/task-worktree";
 import { getWebUiDir, normalizeRequestPath, readAsset } from "./assets";
 import { handleHttpRequest, handleSocketUpgrade } from "./middleware";
 import type { RuntimeStateHub } from "./runtime-state-hub";
+import { createTaskFinisherPort } from "./task-finisher-port";
 import type { WorkspaceRegistry } from "./workspace-registry";
 
 interface DisposeTrackedWorkspaceResult {
@@ -103,6 +105,8 @@ function readWorkspaceIdFromRequest(request: IncomingMessage, requestUrl: URL): 
 	}
 	return null;
 }
+
+const TASK_FINISHER_INTERVAL_MS = 5_000;
 
 export async function createRuntimeServer(deps: CreateRuntimeServerDependencies): Promise<RuntimeServer> {
 	const webUiDir = getWebUiDir();
@@ -522,6 +526,38 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 	if (!address || typeof address === "string") {
 		throw new Error("Failed to start local server.");
 	}
+	// Finishes auto-commit tasks itself when no page has: a hidden tab is paused by the browser.
+	const taskFinisher = createTaskFinisher(
+		createTaskFinisherPort({
+			listWorkspaces: () =>
+				deps.workspaceRegistry
+					.listManagedWorkspaces()
+					.flatMap(({ workspaceId, workspacePath }) => (workspacePath ? [{ workspaceId, workspacePath }] : [])),
+			buildWorkspaceStateSnapshot: deps.workspaceRegistry.buildWorkspaceStateSnapshot,
+			listAgentSummaries: async (workspace) =>
+				clineTaskSessionServiceByWorkspaceId.get(workspace.workspaceId)?.listSummaries() ?? [],
+			usesClineChat: async (workspace) =>
+				(await deps.workspaceRegistry.loadScopedRuntimeConfig(workspace)).selectedAgentId === "cline",
+			// The APIs do not depend on the request; the workspace is passed to each call.
+			createApis: async () => await createTrpcContext({ url: "/", headers: {} } as IncomingMessage),
+			log: (message) => process.stderr.write(`[task finisher] ${message}\n`),
+		}),
+	);
+	let isFinisherTicking = false;
+	const taskFinisherTimer = setInterval(() => {
+		if (isFinisherTicking) {
+			return;
+		}
+		isFinisherTicking = true;
+		void taskFinisher
+			.tick()
+			.catch((error: unknown) => process.stderr.write(`[task finisher] ${String(error)}\n`))
+			.finally(() => {
+				isFinisherTicking = false;
+			});
+	}, TASK_FINISHER_INTERVAL_MS);
+	taskFinisherTimer.unref();
+
 	const activeWorkspaceId = deps.workspaceRegistry.getActiveWorkspaceId();
 	const url = activeWorkspaceId
 		? buildKanbanRuntimeUrl(`/${encodeURIComponent(activeWorkspaceId)}`)
@@ -530,6 +566,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 	return {
 		url,
 		close: async () => {
+			clearInterval(taskFinisherTimer);
 			await Promise.all(
 				Array.from(clineTaskSessionServiceByWorkspaceId.values()).map(async (service) => {
 					await service.dispose();
