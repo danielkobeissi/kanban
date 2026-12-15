@@ -17,6 +17,8 @@ export interface UseWorkspacePersistenceParams {
 	hydrationNonce: number;
 	canPersistWorkspaceState: boolean;
 	isDocumentVisible: boolean;
+	/** This page moves cards on its own, so it has to save them even while hidden. */
+	isAutomationLeader?: boolean;
 	isWorkspaceStateRefreshing: boolean;
 	persistWorkspaceState: (input: {
 		workspaceId: string;
@@ -35,6 +37,7 @@ export function useWorkspacePersistence({
 	hydrationNonce,
 	canPersistWorkspaceState,
 	isDocumentVisible,
+	isAutomationLeader = false,
 	isWorkspaceStateRefreshing,
 	persistWorkspaceState,
 	refetchWorkspaceState,
@@ -75,7 +78,8 @@ export function useWorkspacePersistence({
 	}, [board, currentProjectId, hydrationNonce]);
 
 	useEffect(() => {
-		if (!canPersistWorkspaceState || !isDocumentVisible || isWorkspaceStateRefreshing || workspaceRevision == null) {
+		const maySave = isDocumentVisible || isAutomationLeader;
+		if (!canPersistWorkspaceState || !maySave || isWorkspaceStateRefreshing || workspaceRevision == null) {
 			return;
 		}
 		if (persistInFlightRef.current) {
@@ -93,7 +97,7 @@ export function useWorkspacePersistence({
 		) {
 			return;
 		}
-		const timeoutId = window.setTimeout(() => {
+		const save = () => {
 			const requestId = latestPersistRequestIdRef.current + 1;
 			latestPersistRequestIdRef.current = requestId;
 			const persistWorkspaceId = currentProjectId;
@@ -148,7 +152,13 @@ export function useWorkspacePersistence({
 					}
 				}
 			})();
-		}, WORKSPACE_STATE_PERSIST_DEBOUNCE_MS);
+		};
+		// A hidden page's timers can be held back for minutes, so it saves without waiting.
+		if (!isDocumentVisible) {
+			save();
+			return;
+		}
+		const timeoutId = window.setTimeout(save, WORKSPACE_STATE_PERSIST_DEBOUNCE_MS);
 		return () => {
 			window.clearTimeout(timeoutId);
 		};
@@ -156,6 +166,7 @@ export function useWorkspacePersistence({
 		board,
 		canPersistWorkspaceState,
 		currentProjectId,
+		isAutomationLeader,
 		isDocumentVisible,
 		isWorkspaceStateRefreshing,
 		onWorkspaceRevisionChange,

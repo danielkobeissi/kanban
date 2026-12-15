@@ -510,6 +510,7 @@ export default function App(): ReactElement {
 		hydrationNonce: workspaceHydrationNonce,
 		canPersistWorkspaceState,
 		isDocumentVisible,
+		isAutomationLeader,
 		isWorkspaceStateRefreshing,
 		persistWorkspaceState: persistWorkspaceStateAsync,
 		refetchWorkspaceState: refreshWorkspaceState,
