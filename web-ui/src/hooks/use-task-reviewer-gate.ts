@@ -134,14 +134,17 @@ export function useTaskReviewerGate({
 				}
 				if (result.verdict === "approve") {
 					setReviewerRounds(currentProjectId, taskId, 0);
+					const approval = result.skipped
+						? `Review skipped for "${card.title}": it only adds new tests.`
+						: `Reviewer approved "${card.title}".`;
 					if (onApprove) {
-						showAppToast({ intent: "success", message: `Reviewer approved "${card.title}".` }, toastKey);
+						showAppToast({ intent: "success", message: approval }, toastKey);
 						return await onApprove();
 					}
 					showAppToast(
 						{
 							intent: "success",
-							message: `Reviewer approved "${card.title}". It is ready for you in Review.`,
+							message: `${approval} It is ready for you in Review.`,
 							timeout: 12_000,
 						},
 						toastKey,

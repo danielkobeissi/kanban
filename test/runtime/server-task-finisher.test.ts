@@ -5,6 +5,7 @@ import { selectFinisherCandidates } from "../../src/server/task-finisher-port";
 import {
 	createTaskFinisher,
 	FINISHER_MOVE_GRACE_MS,
+	FINISHER_NO_PAGE_GRACE_MS,
 	FINISHER_REVIEW_GRACE_MS,
 	type FinisherCandidate,
 	type TaskFinisherPort,
@@ -30,6 +31,7 @@ function setup(current: () => FinisherCandidate[], overrides: Partial<TaskFinish
 	let time = 0;
 	const port = {
 		listCandidates: vi.fn(async () => current()),
+		hasOpenPage: vi.fn(() => true),
 		moveToReview: vi.fn(async () => true),
 		review: vi.fn<TaskFinisherPort["review"]>(async () => ({ kind: "approved" })),
 		sendFeedback: vi.fn(async () => true),
@@ -54,6 +56,13 @@ describe("task finisher", () => {
 		expect(port.moveToReview).not.toHaveBeenCalled();
 		await tickAt(FINISHER_MOVE_GRACE_MS);
 		expect(port.moveToReview).toHaveBeenCalledTimes(1);
+	});
+
+	it("does not wait when no board page is open", async () => {
+		const { port, tickAt } = setup(() => [candidate()], { hasOpenPage: vi.fn(() => false) });
+		await tickAt(0);
+		await tickAt(FINISHER_NO_PAGE_GRACE_MS);
+		expect(port.finish).toHaveBeenCalledTimes(1);
 	});
 
 	it("reviews, commits and finishes a card the page left in Review", async () => {

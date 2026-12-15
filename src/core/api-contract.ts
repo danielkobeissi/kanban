@@ -1183,6 +1183,8 @@ export const runtimeTaskReviewResponseSchema = z.object({
 	error: z.string().optional(),
 	/** Another caller shares this review and is the one to act on it. */
 	superseded: z.boolean().optional(),
+	/** Approved without a reviewer run: the change only adds new test files. */
+	skipped: z.boolean().optional(),
 });
 export type RuntimeTaskReviewResponse = z.infer<typeof runtimeTaskReviewResponseSchema>;
 

@@ -8,6 +8,7 @@ import type { FinisherCandidate, FinisherWorkspace, TaskFinisherPort } from "../
 
 export interface TaskFinisherPortDependencies {
 	listWorkspaces: () => FinisherWorkspace[];
+	hasOpenPage: (workspace: FinisherWorkspace) => boolean;
 	buildWorkspaceStateSnapshot: (workspaceId: string, workspacePath: string) => Promise<RuntimeWorkspaceStateResponse>;
 	listAgentSummaries: (workspace: FinisherWorkspace) => Promise<RuntimeTaskSessionSummary[]>;
 	usesClineChat: (workspace: FinisherWorkspace) => Promise<boolean>;
@@ -86,6 +87,7 @@ export function createTaskFinisherPort(deps: TaskFinisherPortDependencies): Task
 
 	return {
 		log: deps.log,
+		hasOpenPage: deps.hasOpenPage,
 		listCandidates: async () => {
 			const candidates: FinisherCandidate[] = [];
 			for (const workspace of deps.listWorkspaces()) {

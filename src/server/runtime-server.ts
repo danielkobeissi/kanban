@@ -533,6 +533,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				deps.workspaceRegistry
 					.listManagedWorkspaces()
 					.flatMap(({ workspaceId, workspacePath }) => (workspacePath ? [{ workspaceId, workspacePath }] : [])),
+			hasOpenPage: (workspace) => deps.runtimeStateHub.hasConnectedClients(workspace.workspaceId),
 			buildWorkspaceStateSnapshot: deps.workspaceRegistry.buildWorkspaceStateSnapshot,
 			listAgentSummaries: async (workspace) =>
 				clineTaskSessionServiceByWorkspaceId.get(workspace.workspaceId)?.listSummaries() ?? [],

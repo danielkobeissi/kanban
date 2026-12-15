@@ -42,6 +42,22 @@ async function describeUntrackedFiles(cwd: string): Promise<string[]> {
 	return sections;
 }
 
+// Test files by their usual names. A shared fixture file such as conftest.py does not match, because
+// it changes how existing tests behave.
+const TEST_FILE_PATTERN = /(^|\/)(test_[^/]+\.py|[^/]+_test\.(py|go)|[^/]+\.(test|spec)\.[cm]?[jt]sx?)$/u;
+
+/** True when every change is a new test file: nothing that already existed was edited or removed. */
+export async function changeOnlyAddsTests(cwd: string, baseRef: string): Promise<boolean> {
+	const base = await resolveDiffBase(cwd, baseRef);
+	const tracked = await getGitStdout(["diff", "--name-status", "--no-renames", base, "--"], cwd);
+	const untracked = await getGitStdout(["ls-files", "--others", "--exclude-standard"], cwd);
+	const changes = [
+		...tracked.split("\n").map((line) => line.trim().split("\t")),
+		...untracked.split("\n").map((line) => ["A", line.trim()]),
+	].filter(([, path]) => Boolean(path));
+	return changes.length > 0 && changes.every(([status, path]) => status === "A" && TEST_FILE_PATTERN.test(path ?? ""));
+}
+
 export async function collectTaskReviewDiff(cwd: string, baseRef: string): Promise<string> {
 	const base = await resolveDiffBase(cwd, baseRef);
 	const trackedDiff = await getGitStdout(["diff", "--find-renames", base, "--"], cwd);

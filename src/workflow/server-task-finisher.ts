@@ -6,6 +6,8 @@ import type { RuntimeBoardColumnId, RuntimeTaskSessionSummary } from "../core/ap
 
 export const FINISHER_MOVE_GRACE_MS = 20_000;
 export const FINISHER_REVIEW_GRACE_MS = 45_000;
+/** With no page open there is nobody to wait for. */
+export const FINISHER_NO_PAGE_GRACE_MS = 5_000;
 const FINISHER_MAX_ATTEMPTS = 3;
 const FINISHER_RETRY_DELAY_MS = 60_000;
 
@@ -34,6 +36,7 @@ export type FinisherReviewOutcome =
 export interface TaskFinisherPort {
 	/** Auto-commit cards in In Progress or Review that no other card is linked to. */
 	listCandidates(): Promise<FinisherCandidate[]>;
+	hasOpenPage(workspace: FinisherWorkspace): boolean;
 	moveToReview(candidate: FinisherCandidate): Promise<boolean>;
 	/** Resolves to approved when the reviewer is turned off. */
 	review(candidate: FinisherCandidate): Promise<FinisherReviewOutcome>;
@@ -142,7 +145,8 @@ export function createTaskFinisher(port: TaskFinisherPort, now: () => number = D
 				progress.committed = false;
 				continue;
 			}
-			const grace = candidate.columnId === "in_progress" ? FINISHER_MOVE_GRACE_MS : FINISHER_REVIEW_GRACE_MS;
+			const pageGrace = candidate.columnId === "in_progress" ? FINISHER_MOVE_GRACE_MS : FINISHER_REVIEW_GRACE_MS;
+			const grace = port.hasOpenPage(candidate.workspace) ? pageGrace : FINISHER_NO_PAGE_GRACE_MS;
 			const retryDelay = progress.attempts * FINISHER_RETRY_DELAY_MS;
 			if (progress.attempts >= FINISHER_MAX_ATTEMPTS || now() - progress.since < grace + retryDelay) {
 				continue;

@@ -14,7 +14,7 @@ import type {
 } from "../core/api-contract";
 import { runStageAgent } from "./run-stage-agent";
 import { createSharedRun } from "./shared-review-run";
-import { collectTaskReviewDiff } from "./task-review-diff";
+import { changeOnlyAddsTests, collectTaskReviewDiff } from "./task-review-diff";
 import { clearTaskPlan, readTaskPlan, writeTaskPlan } from "./task-workflow-artifacts";
 import {
 	buildExecutorPromptWithPlan,
@@ -114,6 +114,9 @@ export interface ReviewTaskInput {
 const shareReviewRun = createSharedRun<RuntimeTaskReviewResponse>();
 
 export async function reviewTask(input: ReviewTaskInput): Promise<RuntimeTaskReviewResponse> {
+	if (await changeOnlyAddsTests(input.cwd, input.baseRef)) {
+		return { ok: true, verdict: "approve", feedback: "", skipped: true };
+	}
 	const [diff, plan] = await Promise.all([
 		collectTaskReviewDiff(input.cwd, input.baseRef),
 		readTaskPlan(input.workspaceId, input.taskId),
