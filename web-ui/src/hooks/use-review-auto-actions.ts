@@ -60,6 +60,8 @@ interface UseReviewAutoActionsOptions {
 	 */
 	checkTaskCommitLanded?: CheckTaskCommitLanded;
 	/** Only one open window acts on its own; a commit the user starts here still applies. */
+	/** True when the agent reported failed checks, so its work must not be committed for it. */
+	isAutoCommitHeld?: (taskId: string) => boolean;
 	isAutomationLeader?: boolean;
 	resetKey?: string | null;
 }
@@ -79,9 +81,12 @@ export function useReviewAutoActions({
 	requestMoveTaskToTrash,
 	checkTaskCommitLanded,
 	isAutomationLeader = true,
+	isAutoCommitHeld,
 	resetKey,
 }: UseReviewAutoActionsOptions): ReviewAutoActions {
 	const boardRef = useRef<BoardData>(board);
+	const isAutoCommitHeldRef = useRef(isAutoCommitHeld);
+	isAutoCommitHeldRef.current = isAutoCommitHeld;
 	const runAutoReviewGitActionRef = useRef(runAutoReviewGitAction);
 	const requestMoveTaskToTrashRef = useRef(requestMoveTaskToTrash);
 	const checkTaskCommitLandedRef = useRef(checkTaskCommitLanded);
@@ -292,7 +297,7 @@ export function useReviewAutoActions({
 					continue;
 				}
 
-				if (!isAutomationLeader) {
+				if (!isAutomationLeader || (autoReviewMode === "commit" && isAutoCommitHeldRef.current?.(reviewTask.id))) {
 					clearAutoReviewTimer(reviewTask.id);
 					continue;
 				}

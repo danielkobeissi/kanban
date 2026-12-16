@@ -1,6 +1,7 @@
 // Connects the task finisher to the runtime: the same operations the board page calls, made from the
 // server, plus the card moves the page would have made.
 import type { RuntimeBoardData, RuntimeTaskSessionSummary, RuntimeWorkspaceStateResponse } from "../core/api-contract";
+import { reportsFailedChecks } from "../core/failed-checks";
 import { moveTaskToColumn, trashTaskAndGetReadyLinkedTaskIds } from "../core/task-board-mutations";
 import { mutateWorkspaceState } from "../state/workspace-state";
 import type { RuntimeTrpcContext, RuntimeTrpcWorkspaceScope } from "../trpc/app-router";
@@ -37,6 +38,10 @@ export function selectFinisherCandidates(
 		for (const card of column.cards) {
 			const commitsItself = card.autoReviewEnabled === true && (card.autoReviewMode ?? "commit") === "commit";
 			if (!commitsItself || linkedTaskIds.has(card.id)) {
+				continue;
+			}
+			// The owner decides what happens to work whose checks failed.
+			if (column.id === "review" && reportsFailedChecks(sessions[card.id])) {
 				continue;
 			}
 			candidates.push({

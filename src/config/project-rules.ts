@@ -71,5 +71,8 @@ export function buildProjectRulesPromptSection(rules: string, role: string): str
 The project owner set these rules for every agent working on this project. ${role.trim()}
 
 ${normalized}
+
+If a check these rules ask for still does not pass when you stop, end your final reply with exactly: CHECKS FAILED
+Kanban then leaves the change uncommitted for the owner.
 </project_rules>`;
 }
