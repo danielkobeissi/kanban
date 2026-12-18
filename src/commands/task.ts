@@ -25,8 +25,26 @@ import {
 } from "../core/task-board-mutations";
 import { describeTaskSessionStaleReason, getInProgressTaskStaleReason } from "../core/task-session-staleness";
 import { resolveProjectInputPath } from "../projects/project-path";
-import { loadWorkspaceContext, mutateWorkspaceState } from "../state/workspace-state";
+import {
+	agentInboxPolicySchema,
+	getAgentInboxPolicy,
+	readAgentInboxState,
+	readTaskHandoffState,
+	saveTaskHandoffNote,
+} from "../state/agent-coordination-store";
+import {
+	getWorkspaceDirectoryPath,
+	listWorkspaceIndexEntries,
+	loadWorkspaceBoardById,
+	loadWorkspaceContext,
+	loadWorkspaceContextById,
+	mutateWorkspaceState,
+} from "../state/workspace-state";
+import { KANBAN_HOOK_TASK_ID_ENV, KANBAN_HOOK_WORKSPACE_ID_ENV } from "../terminal/hook-runtime-context";
 import type { RuntimeAppRouter } from "../trpc/app-router";
+import { KANBAN_AGENT_RECIPIENT_ID } from "../workflow/agent-inbox";
+import { isAwaitingApproval } from "../workflow/agent-instruction-delivery";
+import { findWaitingTaskIds } from "../workflow/task-handoffs";
 
 const LIST_TASK_COLUMNS = ["backlog", "in_progress", "review", "trash"] as const;
 type ListTaskColumn = (typeof LIST_TASK_COLUMNS)[number];
@@ -350,6 +368,7 @@ function formatTaskRecord(
 			: null;
 	return {
 		id: task.id,
+		title: task.title,
 		prompt: task.prompt,
 		column: columnId,
 		baseRef: task.baseRef,
@@ -1149,6 +1168,182 @@ async function deleteTaskCommand(input: {
 	};
 }
 
+interface ResolvedTaskWorkspace {
+	workspaceId: string;
+	repoPath: string;
+}
+
+/**
+ * Finds the project of a task. Agents run these commands from their task worktree, which is not the
+ * project folder, so the project comes from `--project-path`, the agent's environment, or the board
+ * that has the task.
+ */
+async function resolveTaskWorkspace(input: {
+	cwd: string;
+	taskId: string | null;
+	projectPath?: string;
+}): Promise<ResolvedTaskWorkspace> {
+	if (input.projectPath?.trim()) {
+		const workspace = await resolveRuntimeWorkspace(input.projectPath, input.cwd, { autoCreateIfMissing: false });
+		return { workspaceId: workspace.workspaceId, repoPath: workspace.repoPath };
+	}
+	const envWorkspaceId = process.env[KANBAN_HOOK_WORKSPACE_ID_ENV]?.trim();
+	if (envWorkspaceId) {
+		const workspace = await loadWorkspaceContextById(envWorkspaceId);
+		if (workspace) {
+			return { workspaceId: workspace.workspaceId, repoPath: workspace.repoPath };
+		}
+	}
+	if (input.taskId && input.taskId !== KANBAN_AGENT_RECIPIENT_ID) {
+		for (const entry of await listWorkspaceIndexEntries()) {
+			const board = await loadWorkspaceBoardById(entry.workspaceId).catch(() => null);
+			if (board && getTaskColumnId(board, input.taskId)) {
+				return { workspaceId: entry.workspaceId, repoPath: entry.repoPath };
+			}
+		}
+	}
+	const workspace = await resolveRuntimeWorkspace(undefined, input.cwd, { autoCreateIfMissing: false });
+	return { workspaceId: workspace.workspaceId, repoPath: workspace.repoPath };
+}
+
+/** The card running this command, from the agent's environment; null for the Kanban Agent or a person. */
+function resolveSendingTaskId(fromTaskId: string | undefined): string | null {
+	const explicit = fromTaskId?.trim();
+	if (explicit) {
+		return explicit;
+	}
+	return process.env[KANBAN_HOOK_TASK_ID_ENV]?.trim() || null;
+}
+
+async function handoffTask(input: {
+	cwd: string;
+	taskId: string;
+	note: string;
+	projectPath?: string;
+}): Promise<JsonRecord> {
+	if (!input.note.trim()) {
+		throw new Error("The handoff note is empty.");
+	}
+	const workspace = await resolveTaskWorkspace(input);
+	const board = await loadWorkspaceBoardById(workspace.workspaceId);
+	const columnId = getTaskColumnId(board, input.taskId);
+	if (!columnId) {
+		throw new Error(`Task "${input.taskId}" was not found in workspace ${workspace.repoPath}.`);
+	}
+	const note = await saveTaskHandoffNote(getWorkspaceDirectoryPath(workspace.workspaceId), input.taskId, input.note);
+	const waitingTaskIds = findWaitingTaskIds(board, input.taskId);
+	return {
+		ok: true,
+		taskId: input.taskId,
+		note,
+		waitingTaskIds,
+		message:
+			waitingTaskIds.length > 0
+				? "Saved. The note is passed to the waiting tasks when this task is done."
+				: "Saved. No task waits on this one right now; the note is passed on if one is linked before it is done.",
+	};
+}
+
+async function showTask(input: {
+	cwd: string;
+	taskId: string;
+	projectPath?: string;
+	lines?: number;
+}): Promise<JsonRecord> {
+	const workspace = await resolveTaskWorkspace(input);
+	const runtimeClient = createRuntimeTrpcClient(workspace.workspaceId);
+	const state = await runtimeClient.workspace.getState.query();
+	const record = findTaskRecord(state, input.taskId);
+	if (!record) {
+		throw new Error(`Task "${input.taskId}" was not found in workspace ${workspace.repoPath}.`);
+	}
+	const activity = await runtimeClient.runtime.getTaskActivity.query({ taskId: input.taskId, limit: input.lines });
+	const summary = activity.summary ?? state.sessions[input.taskId] ?? null;
+	const directory = getWorkspaceDirectoryPath(workspace.workspaceId);
+	const [handoffs, inbox] = await Promise.all([readTaskHandoffState(directory), readAgentInboxState(directory)]);
+	const hookActivity = summary?.latestHookActivity ?? null;
+	return {
+		ok: true,
+		workspacePath: workspace.repoPath,
+		task: formatTaskRecord(
+			{ ...state, sessions: summary ? { ...state.sessions, [input.taskId]: summary } : state.sessions },
+			record.task,
+			record.columnId,
+		),
+		awaitingApproval: summary ? isAwaitingApproval(summary) : false,
+		latestActivity: hookActivity
+			? {
+					text: hookActivity.activityText,
+					toolName: hookActivity.toolName,
+					toolInput: hookActivity.toolInputSummary,
+					lastMessage: hookActivity.finalMessage,
+				}
+			: null,
+		recent: activity.ok
+			? { kind: activity.kind, lines: activity.lines }
+			: { kind: "none", lines: [], error: activity.error },
+		handoff: {
+			noteLeft: handoffs.notes[input.taskId]?.text ?? null,
+			waitingTaskIds: findWaitingTaskIds(state.board, input.taskId),
+			received: (handoffs.inbox[input.taskId] ?? []).map((handoff) => ({
+				fromTaskId: handoff.fromTaskId,
+				fromTitle: handoff.fromTitle,
+				source: handoff.source,
+				text: handoff.text,
+			})),
+		},
+		inbox: {
+			policy: getAgentInboxPolicy(inbox, input.taskId),
+			held: inbox.held[input.taskId]?.length ?? 0,
+		},
+	};
+}
+
+async function messageTask(input: {
+	cwd: string;
+	taskId: string;
+	text: string;
+	fromTaskId?: string;
+	projectPath?: string;
+}): Promise<JsonRecord> {
+	const fromTaskId = resolveSendingTaskId(input.fromTaskId);
+	const workspace = await resolveTaskWorkspace({
+		cwd: input.cwd,
+		projectPath: input.projectPath,
+		taskId: input.taskId === KANBAN_AGENT_RECIPIENT_ID ? fromTaskId : input.taskId,
+	});
+	const runtimeClient = createRuntimeTrpcClient(workspace.workspaceId);
+	const result = await runtimeClient.runtime.sendAgentMessage.mutate({
+		toTaskId: input.taskId,
+		fromTaskId,
+		text: input.text,
+	});
+	return { ...result, taskId: input.taskId, from: fromTaskId ?? KANBAN_AGENT_RECIPIENT_ID };
+}
+
+async function configureTaskInbox(input: {
+	cwd: string;
+	taskId: string;
+	policy?: string;
+	release?: boolean;
+	discard?: boolean;
+	projectPath?: string;
+}): Promise<JsonRecord> {
+	const policy = input.policy === undefined ? undefined : agentInboxPolicySchema.parse(input.policy);
+	if (input.release && input.discard) {
+		throw new Error("Use --release or --discard, not both.");
+	}
+	const workspace = await resolveTaskWorkspace(input);
+	const runtimeClient = createRuntimeTrpcClient(workspace.workspaceId);
+	const result = await runtimeClient.runtime.configureAgentInbox.mutate({
+		taskId: input.taskId,
+		policy,
+		release: input.release,
+		discard: input.discard,
+	});
+	return { ...result, taskId: input.taskId };
+}
+
 function parseOptionalBooleanOption(value: unknown, flagName: string): boolean | undefined {
 	if (value === undefined) {
 		return undefined;
@@ -1167,6 +1362,17 @@ function parseOptionalBooleanOption(value: unknown, flagName: string): boolean |
 		return false;
 	}
 	throw new Error(`Invalid boolean value for ${flagName}: "${value}". Use true or false.`);
+}
+
+function parseOptionalLineCount(value: string | undefined): number | undefined {
+	if (value === undefined) {
+		return undefined;
+	}
+	const count = Number.parseInt(value, 10);
+	if (!Number.isInteger(count) || count < 1 || count > 500) {
+		throw new Error(`Invalid --lines value "${value}". Use a number from 1 to 500.`);
+	}
+	return count;
 }
 
 async function runTaskCommand(handler: () => Promise<JsonRecord>): Promise<void> {
@@ -1437,6 +1643,99 @@ export function registerTaskCommand(program: Command): void {
 					await restartTask({
 						cwd: process.cwd(),
 						taskId: options.taskId,
+						projectPath: options.projectPath,
+					}),
+			);
+		});
+
+	task
+		.command("show")
+		.description(
+			"Show what a task's agent is doing: its status, latest activity, and recent chat or terminal output.",
+		)
+		.requiredOption("--task-id <id>", "Task ID.")
+		.option("--lines <count>", "How many recent chat messages or terminal lines to show (default 40).")
+		.option("--project-path <path>", "Workspace path. Defaults to current directory workspace.")
+		.action(async (options: { taskId: string; lines?: string; projectPath?: string }) => {
+			await runTaskCommand(
+				async () =>
+					await showTask({
+						cwd: process.cwd(),
+						taskId: options.taskId,
+						lines: parseOptionalLineCount(options.lines),
+						projectPath: options.projectPath,
+					}),
+			);
+		});
+
+	task
+		.command("message")
+		.description(
+			`Send a message to a running task's agent, or to the Kanban Agent with --task-id ${KANBAN_AGENT_RECIPIENT_ID}. The recipient is told it comes from another agent.`,
+		)
+		.requiredOption("--task-id <id>", `Recipient task ID, or ${KANBAN_AGENT_RECIPIENT_ID}.`)
+		.requiredOption("--text <text>", "Message text.")
+		.option(
+			"--from-task-id <id>",
+			"The sending task. Defaults to the task this agent runs in, else the Kanban Agent.",
+		)
+		.option("--project-path <path>", "Workspace path. Defaults to current directory workspace.")
+		.action(async (options: { taskId: string; text: string; fromTaskId?: string; projectPath?: string }) => {
+			await runTaskCommand(
+				async () =>
+					await messageTask({
+						cwd: process.cwd(),
+						taskId: options.taskId,
+						text: options.text,
+						fromTaskId: options.fromTaskId,
+						projectPath: options.projectPath,
+					}),
+			);
+		});
+
+	task
+		.command("inbox")
+		.description("Show or change whether a task's agent accepts, holds or refuses messages from other agents.")
+		.requiredOption("--task-id <id>", `Task ID, or ${KANBAN_AGENT_RECIPIENT_ID}.`)
+		.option("--policy <policy>", "accept, hold or refuse.")
+		.option("--release", "Deliver the held messages now.")
+		.option("--discard", "Drop the held messages.")
+		.option("--project-path <path>", "Workspace path. Defaults to current directory workspace.")
+		.action(
+			async (options: {
+				taskId: string;
+				policy?: string;
+				release?: boolean;
+				discard?: boolean;
+				projectPath?: string;
+			}) => {
+				await runTaskCommand(
+					async () =>
+						await configureTaskInbox({
+							cwd: process.cwd(),
+							taskId: options.taskId,
+							policy: options.policy,
+							release: options.release,
+							discard: options.discard,
+							projectPath: options.projectPath,
+						}),
+				);
+			},
+		);
+
+	task
+		.command("handoff")
+		.description("Leave a note for the tasks that wait on this one; it goes into their prompt when they start.")
+		.requiredOption("--task-id <id>", "The task leaving the note.")
+		.requiredOption("--note <text>", "What the next tasks need to know.")
+		.option("--project-path <path>", "Workspace path. Defaults to the task's workspace.")
+		.action(async (options: { taskId: string; note: string; projectPath?: string }) => {
+			await runTaskCommand(
+				async () =>
+					await handoffTask({
+						cwd: process.cwd(),
+						taskId: options.taskId,
+						note: options.note,
 						projectPath: options.projectPath,
 					}),
 			);

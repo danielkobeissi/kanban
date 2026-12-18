@@ -64,6 +64,32 @@ export class TerminalStateMirror {
 		};
 	}
 
+	/** The last lines of the terminal as plain text, without colors or cursor codes. */
+	async getRecentLines(maxLines: number): Promise<string[]> {
+		await this.operationQueue;
+		const buffer = this.terminal.buffer.active;
+		const lines: string[] = [];
+		// Wrapped and trailing blank rows do not count as lines, so the whole buffer is read; it is
+		// bounded by the scrollback and this is only called on demand.
+		for (let index = 0; index < buffer.length; index += 1) {
+			const line = buffer.getLine(index);
+			if (!line) {
+				continue;
+			}
+			const text = line.translateToString(true);
+			// A wrapped line continues the one above it.
+			if (line.isWrapped && lines.length > 0) {
+				lines[lines.length - 1] += text;
+			} else {
+				lines.push(text);
+			}
+		}
+		while (lines.length > 0 && lines[lines.length - 1]?.trim() === "") {
+			lines.pop();
+		}
+		return lines.slice(-maxLines);
+	}
+
 	dispose(): void {
 		this.terminal.dispose();
 	}

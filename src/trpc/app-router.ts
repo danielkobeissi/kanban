@@ -6,6 +6,10 @@ import { initTRPC, TRPCError } from "@trpc/server";
 import { z } from "zod";
 
 import type {
+	RuntimeAgentInboxConfigureRequest,
+	RuntimeAgentInboxConfigureResponse,
+	RuntimeAgentMessageSendRequest,
+	RuntimeAgentMessageSendResponse,
 	RuntimeClineAccountBalanceResponse,
 	RuntimeClineAccountOrganizationsResponse,
 	RuntimeClineAccountProfileResponse,
@@ -70,6 +74,8 @@ import type {
 	RuntimeShellSessionStartRequest,
 	RuntimeShellSessionStartResponse,
 	RuntimeSlashCommandsResponse,
+	RuntimeTaskActivityRequest,
+	RuntimeTaskActivityResponse,
 	RuntimeTaskChatAbortRequest,
 	RuntimeTaskChatAbortResponse,
 	RuntimeTaskChatCancelRequest,
@@ -110,6 +116,10 @@ import type {
 	RuntimeWorktreeEnsureResponse,
 } from "../core/api-contract";
 import {
+	runtimeAgentInboxConfigureRequestSchema,
+	runtimeAgentInboxConfigureResponseSchema,
+	runtimeAgentMessageSendRequestSchema,
+	runtimeAgentMessageSendResponseSchema,
 	runtimeClineAccountBalanceResponseSchema,
 	runtimeClineAccountOrganizationsResponseSchema,
 	runtimeClineAccountProfileResponseSchema,
@@ -174,6 +184,8 @@ import {
 	runtimeShellSessionStartRequestSchema,
 	runtimeShellSessionStartResponseSchema,
 	runtimeSlashCommandsResponseSchema,
+	runtimeTaskActivityRequestSchema,
+	runtimeTaskActivityResponseSchema,
 	runtimeTaskChatAbortRequestSchema,
 	runtimeTaskChatAbortResponseSchema,
 	runtimeTaskChatCancelRequestSchema,
@@ -260,6 +272,18 @@ export interface RuntimeTrpcContext {
 			scope: RuntimeTrpcWorkspaceScope,
 			input: RuntimeTaskChatMessagesRequest,
 		) => Promise<RuntimeTaskChatMessagesResponse>;
+		getTaskActivity: (
+			scope: RuntimeTrpcWorkspaceScope,
+			input: RuntimeTaskActivityRequest,
+		) => Promise<RuntimeTaskActivityResponse>;
+		sendAgentMessage: (
+			scope: RuntimeTrpcWorkspaceScope,
+			input: RuntimeAgentMessageSendRequest,
+		) => Promise<RuntimeAgentMessageSendResponse>;
+		configureAgentInbox: (
+			scope: RuntimeTrpcWorkspaceScope,
+			input: RuntimeAgentInboxConfigureRequest,
+		) => Promise<RuntimeAgentInboxConfigureResponse>;
 		getClineSlashCommands: (scope: RuntimeTrpcWorkspaceScope | null) => Promise<RuntimeSlashCommandsResponse>;
 		sendTaskChatMessage: (
 			scope: RuntimeTrpcWorkspaceScope,
@@ -539,6 +563,24 @@ export const runtimeAppRouter = t.router({
 			.output(runtimeTaskChatMessagesResponseSchema)
 			.query(async ({ ctx, input }) => {
 				return await ctx.runtimeApi.getTaskChatMessages(ctx.workspaceScope, input);
+			}),
+		getTaskActivity: workspaceProcedure
+			.input(runtimeTaskActivityRequestSchema)
+			.output(runtimeTaskActivityResponseSchema)
+			.query(async ({ ctx, input }) => {
+				return await ctx.runtimeApi.getTaskActivity(ctx.workspaceScope, input);
+			}),
+		sendAgentMessage: workspaceProcedure
+			.input(runtimeAgentMessageSendRequestSchema)
+			.output(runtimeAgentMessageSendResponseSchema)
+			.mutation(async ({ ctx, input }) => {
+				return await ctx.runtimeApi.sendAgentMessage(ctx.workspaceScope, input);
+			}),
+		configureAgentInbox: workspaceProcedure
+			.input(runtimeAgentInboxConfigureRequestSchema)
+			.output(runtimeAgentInboxConfigureResponseSchema)
+			.mutation(async ({ ctx, input }) => {
+				return await ctx.runtimeApi.configureAgentInbox(ctx.workspaceScope, input);
 			}),
 		getClineSlashCommands: t.procedure.output(runtimeSlashCommandsResponseSchema).query(async ({ ctx }) => {
 			return await ctx.runtimeApi.getClineSlashCommands(ctx.workspaceScope);

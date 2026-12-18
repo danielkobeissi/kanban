@@ -1247,6 +1247,68 @@ export const runtimeTaskChatMessagesResponseSchema = z.object({
 });
 export type RuntimeTaskChatMessagesResponse = z.infer<typeof runtimeTaskChatMessagesResponseSchema>;
 
+/** What a card's agent is doing, for the Kanban Agent: its recent chat or terminal output. */
+export const runtimeTaskActivityRequestSchema = z.object({
+	taskId: z.string(),
+	/** How many recent chat messages or terminal lines to return. */
+	limit: z.number().int().min(1).max(500).optional(),
+});
+export type RuntimeTaskActivityRequest = z.infer<typeof runtimeTaskActivityRequestSchema>;
+
+export const runtimeTaskActivityResponseSchema = z.object({
+	ok: z.boolean(),
+	kind: z.enum(["chat", "terminal", "none"]),
+	summary: runtimeTaskSessionSummarySchema.nullable(),
+	lines: z.array(z.string()),
+	error: z.string().optional(),
+});
+export type RuntimeTaskActivityResponse = z.infer<typeof runtimeTaskActivityResponseSchema>;
+
+export const runtimeAgentInboxPolicySchema = z.enum(["accept", "hold", "refuse"]);
+export type RuntimeAgentInboxPolicy = z.infer<typeof runtimeAgentInboxPolicySchema>;
+
+/** A message from one agent to another: a card, or the Kanban Agent (`kanban-agent`). */
+export const runtimeAgentMessageSendRequestSchema = z.object({
+	toTaskId: z.string(),
+	/** The sending card; null or absent for the Kanban Agent. */
+	fromTaskId: z.string().nullable().optional(),
+	text: z.string(),
+});
+export type RuntimeAgentMessageSendRequest = z.infer<typeof runtimeAgentMessageSendRequestSchema>;
+
+export const runtimeAgentMessageSendResponseSchema = z.object({
+	ok: z.boolean(),
+	status: z.enum(["delivered", "held", "refused"]),
+	reason: z.string().optional(),
+});
+export type RuntimeAgentMessageSendResponse = z.infer<typeof runtimeAgentMessageSendResponseSchema>;
+
+export const runtimeAgentInboxConfigureRequestSchema = z.object({
+	taskId: z.string(),
+	policy: runtimeAgentInboxPolicySchema.optional(),
+	release: z.boolean().optional(),
+	discard: z.boolean().optional(),
+});
+export type RuntimeAgentInboxConfigureRequest = z.infer<typeof runtimeAgentInboxConfigureRequestSchema>;
+
+export const runtimeAgentInboxConfigureResponseSchema = z.object({
+	ok: z.boolean(),
+	policy: runtimeAgentInboxPolicySchema,
+	held: z.array(
+		z.object({
+			id: z.string(),
+			from: z.string(),
+			text: z.string(),
+			reason: z.enum(["policy", "awaiting_approval", "not_running"]),
+			createdAt: z.number(),
+		}),
+	),
+	delivered: z.number(),
+	discarded: z.number(),
+	error: z.string().optional(),
+});
+export type RuntimeAgentInboxConfigureResponse = z.infer<typeof runtimeAgentInboxConfigureResponseSchema>;
+
 export const runtimeTaskChatSendRequestSchema = z.object({
 	taskId: z.string(),
 	text: z.string(),

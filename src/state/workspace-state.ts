@@ -22,6 +22,7 @@ import {
 import { updateTaskDependencies } from "../core/task-board-mutations";
 import { type LockRequest, lockedFileSystem } from "../fs/locked-file-system";
 import { runGit } from "../workspace/git-utils";
+import { recordTaskHandoffs } from "./agent-coordination-store";
 import {
 	activateChat,
 	adoptSharedSession,
@@ -803,12 +804,15 @@ export async function saveWorkspaceState(
 		) {
 			throw new WorkspaceStateConflictError(expectedRevision, currentMeta.revision);
 		}
-		const board = await assignBoardToChats(
-			context.workspaceId,
-			await readWorkspaceBoard(context.workspaceId),
-			parsedPayload.board,
-		);
+		const previousBoard = await readWorkspaceBoard(context.workspaceId);
+		const board = await assignBoardToChats(context.workspaceId, previousBoard, parsedPayload.board);
 		const sessions = parsedPayload.sessions;
+		await recordTaskHandoffs({
+			workspaceDirectoryPath: getWorkspaceDirectoryPath(context.workspaceId),
+			previousBoard,
+			nextBoard: board,
+			sessions: { ...(await readWorkspaceSessions(context.workspaceId)), ...sessions },
+		});
 		const nextRevision = currentMeta.revision + 1;
 		const nextMeta: WorkspaceStateMeta = {
 			revision: nextRevision,
@@ -864,6 +868,12 @@ export async function mutateWorkspaceState<T>(
 
 		const nextBoard = await assignBoardToChats(context.workspaceId, currentBoard, mutation.board);
 		const nextSessions = mutation.sessions ?? currentSessions;
+		await recordTaskHandoffs({
+			workspaceDirectoryPath: getWorkspaceDirectoryPath(context.workspaceId),
+			previousBoard: currentBoard,
+			nextBoard,
+			sessions: { ...currentSessions, ...nextSessions },
+		});
 		const nextRevision = currentMeta.revision + 1;
 		const nextMeta: WorkspaceStateMeta = {
 			revision: nextRevision,

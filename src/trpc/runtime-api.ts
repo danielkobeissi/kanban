@@ -52,10 +52,14 @@ import {
 import { isHomeAgentSessionId, parseHomeAgentSessionId } from "../core/home-agent-session";
 import { buildTaskRestartPrompt } from "../core/task-session-staleness";
 import { resolveTaskTitle } from "../core/task-title.js";
+import { resolveAppendSystemPromptCommandPrefix } from "../prompts/append-system-prompt";
 import { openInBrowser } from "../server/browser";
 import { noteKanbanChatMessage, startKanbanChat } from "../state/workspace-state";
 import { buildRuntimeConfigResponse, resolveAgentCommand } from "../terminal/agent-registry";
 import type { TerminalSessionManager } from "../terminal/session-manager";
+import type { AgentInbox } from "../workflow/agent-inbox";
+import { DEFAULT_TASK_ACTIVITY_LIMIT, formatChatActivityLines } from "../workflow/task-activity";
+import { appendTaskHandoffSections } from "../workflow/task-handoff-kickoff";
 import type { TaskStateHookService } from "../workflow/task-state-hooks";
 import { buildPlanningSessionSummary, planTask, reviewTask } from "../workflow/task-workflow-service";
 import { buildExecutorPromptWithRules } from "../workflow/workflow-prompts";
@@ -82,6 +86,8 @@ export interface CreateRuntimeApiDependencies {
 	runUpdateNow: () => Promise<RuntimeRunUpdateResponse>;
 	/** Runs the user's task state hooks; left out, no hooks run. */
 	taskStateHooks?: TaskStateHookService;
+	/** Delivers messages between the project's agents; left out, agents cannot message each other. */
+	agentInbox?: AgentInbox;
 	/** Shows a task's status while its planner runs (a summary), and clears it (null) afterwards. */
 	setTaskPlanningSummary?: (
 		scope: RuntimeTrpcWorkspaceScope,
@@ -206,7 +212,18 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 						});
 				const shouldCaptureTurnCheckpoint = !body.resumeFromTrash && !isHomeAgentSessionId(body.taskId);
 				const isRestart = body.restart === true && !body.resumeFromTrash && !isHomeAgentSessionId(body.taskId);
-				const kickoffPrompt = isRestart ? buildTaskRestartPrompt(body.prompt) : body.prompt;
+				const basePrompt = isRestart ? buildTaskRestartPrompt(body.prompt) : body.prompt;
+				// What the cards this one waited on left for it, and how to leave a note for the cards waiting on it.
+				const kickoffPrompt =
+					body.resumeFromTrash || isHomeAgentSessionId(body.taskId)
+						? basePrompt
+						: await appendTaskHandoffSections({
+								workspaceId: workspaceScope.workspaceId,
+								workspacePath: workspaceScope.workspacePath,
+								taskId: body.taskId,
+								prompt: basePrompt,
+								commandPrefix: resolveAppendSystemPromptCommandPrefix(),
+							});
 
 				// Starting a task moves it to In Progress, so its before hooks can stop the start.
 				if (deps.taskStateHooks && !isRestart && !body.resumeFromTrash && !isHomeAgentSessionId(body.taskId)) {
@@ -512,6 +529,78 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 					summary: null,
 					error: message,
 				};
+			}
+		},
+		getTaskActivity: async (workspaceScope, input) => {
+			const limit = input.limit ?? DEFAULT_TASK_ACTIVITY_LIMIT;
+			try {
+				const clineTaskSessionService = await deps.getScopedClineTaskSessionService(workspaceScope);
+				const clineSummary = clineTaskSessionService.getSummary(input.taskId);
+				const messages = await clineTaskSessionService.loadTaskSessionMessages(input.taskId);
+				if (clineSummary || messages.length > 0) {
+					return {
+						ok: true,
+						kind: "chat",
+						summary: clineSummary,
+						lines: formatChatActivityLines(messages, limit),
+					};
+				}
+				const terminalManager = await deps.getScopedTerminalManager(workspaceScope);
+				const summary = terminalManager.getSummary(input.taskId);
+				const lines = await terminalManager.getRecentOutputLines(input.taskId, limit);
+				return lines
+					? { ok: true, kind: "terminal", summary, lines }
+					: { ok: true, kind: "none", summary, lines: [] };
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				return { ok: false, kind: "none", summary: null, lines: [], error: message };
+			}
+		},
+		sendAgentMessage: async (workspaceScope, input) => {
+			if (!deps.agentInbox) {
+				return { ok: false, status: "refused", reason: "Agent messages are not available in this runtime." };
+			}
+			try {
+				const result = await deps.agentInbox.send(workspaceScope, {
+					toTaskId: input.toTaskId,
+					fromTaskId: input.fromTaskId ?? null,
+					text: input.text,
+				});
+				return { ok: result.status !== "refused", ...result };
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				return { ok: false, status: "refused", reason: message };
+			}
+		},
+		configureAgentInbox: async (workspaceScope, input) => {
+			if (!deps.agentInbox) {
+				return {
+					ok: false,
+					policy: "accept",
+					held: [],
+					delivered: 0,
+					discarded: 0,
+					error: "Agent messages are not available in this runtime.",
+				};
+			}
+			try {
+				const result = await deps.agentInbox.configure(workspaceScope, input);
+				return {
+					ok: true,
+					policy: result.policy,
+					held: result.held.map((message) => ({
+						id: message.id,
+						from: message.sender.kind === "kanban_agent" ? "kanban-agent" : message.sender.taskId,
+						text: message.text,
+						reason: message.reason,
+						createdAt: message.createdAt,
+					})),
+					delivered: result.delivered,
+					discarded: result.discarded,
+				};
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				return { ok: false, policy: "accept", held: [], delivered: 0, discarded: 0, error: message };
 			}
 		},
 		getTaskChatMessages: async (workspaceScope, input) => {

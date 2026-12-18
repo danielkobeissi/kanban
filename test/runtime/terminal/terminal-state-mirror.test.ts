@@ -17,6 +17,15 @@ afterEach(() => {
 });
 
 describe("TerminalStateMirror", () => {
+	it("returns the last lines as plain text, joining wrapped lines", async () => {
+		const mirror = createMirror(10, 5);
+
+		mirror.applyOutput(Buffer.from("one\r\n\u001b[31mtwo\u001b[0m\r\n0123456789abc\r\n\r\n", "utf8"));
+
+		expect(await mirror.getRecentLines(2)).toEqual(["two", "0123456789abc"]);
+		expect(await mirror.getRecentLines(10)).toEqual(["one", "two", "0123456789abc"]);
+	});
+
 	it("serializes inline terminal content and dimensions", async () => {
 		const mirror = createMirror(100, 30);
 

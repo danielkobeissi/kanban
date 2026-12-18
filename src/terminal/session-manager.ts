@@ -292,6 +292,14 @@ export class TerminalSessionManager implements TerminalSessionService {
 		return await entry.terminalStateMirror.getSnapshot();
 	}
 
+	async getRecentOutputLines(taskId: string, maxLines: number): Promise<string[] | null> {
+		const entry = this.entries.get(taskId);
+		if (!entry?.terminalStateMirror) {
+			return null;
+		}
+		return await entry.terminalStateMirror.getRecentLines(maxLines);
+	}
+
 	async startTaskSession(request: StartTaskSessionRequest): Promise<RuntimeTaskSessionSummary> {
 		const entry = this.ensureEntry(request.taskId);
 		entry.restartRequest = {

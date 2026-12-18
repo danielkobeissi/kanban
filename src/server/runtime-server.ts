@@ -37,7 +37,7 @@ import {
 	validatePasscode,
 	validateSession,
 } from "../security/passcode-manager";
-import { loadWorkspaceScopeById } from "../state/workspace-state";
+import { getWorkspaceDirectoryPath, loadWorkspaceBoardById, loadWorkspaceScopeById } from "../state/workspace-state";
 import type { TerminalSessionManager } from "../terminal/session-manager";
 import { createTerminalWebSocketBridge } from "../terminal/ws-server";
 import { type RuntimeTrpcContext, type RuntimeTrpcWorkspaceScope, runtimeAppRouter } from "../trpc/app-router";
@@ -45,6 +45,7 @@ import { createHooksApi } from "../trpc/hooks-api";
 import { createProjectsApi } from "../trpc/projects-api";
 import { createRuntimeApi } from "../trpc/runtime-api";
 import { createWorkspaceApi } from "../trpc/workspace-api";
+import { createAgentInbox } from "../workflow/agent-inbox";
 import { createAgentInstructionDelivery } from "../workflow/agent-instruction-delivery";
 import { createTaskFinisher } from "../workflow/server-task-finisher";
 import { createTaskStateHookService } from "../workflow/task-state-hooks";
@@ -107,6 +108,7 @@ function readWorkspaceIdFromRequest(request: IncomingMessage, requestUrl: URL): 
 }
 
 const TASK_FINISHER_INTERVAL_MS = 5_000;
+const AGENT_INBOX_FLUSH_INTERVAL_MS = 10_000;
 
 export async function createRuntimeServer(deps: CreateRuntimeServerDependencies): Promise<RuntimeServer> {
 	const webUiDir = getWebUiDir();
@@ -177,11 +179,18 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 	};
 	// One instance for the whole runtime: it remembers the last board of each project, to tell
 	// which cards moved when a new board is saved.
+	const deliverInstruction = createAgentInstructionDelivery({
+		getTerminalManager: getScopedTerminalManager,
+		getClineService: getScopedClineTaskSessionService,
+	});
+	// One instance for the whole runtime: it throttles messages between agents across requests.
+	const agentInbox = createAgentInbox({
+		deliver: deliverInstruction,
+		loadBoard: async (scope) => await loadWorkspaceBoardById(scope.workspaceId),
+		getWorkspaceDirectoryPath,
+	});
 	const taskStateHooks = createTaskStateHookService({
-		deliverInstruction: createAgentInstructionDelivery({
-			getTerminalManager: getScopedTerminalManager,
-			getClineService: getScopedClineTaskSessionService,
-		}),
+		deliverInstruction,
 		loadHooks: async (scope) =>
 			(await deps.workspaceRegistry.loadScopedRuntimeConfig(scope)).workflowAgents.stateHooks ?? [],
 		resolveWorktreePath: async (scope, transition) =>
@@ -235,6 +244,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				getUpdateStatus: deps.getUpdateStatus,
 				runUpdateNow: deps.runUpdateNow,
 				taskStateHooks,
+				agentInbox,
 				setTaskPlanningSummary: (scope, taskId, summary, options) => {
 					deps.workspaceRegistry.setTaskPlanningSummary(scope.workspaceId, taskId, summary);
 					if (summary) {
@@ -559,6 +569,24 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 	}, TASK_FINISHER_INTERVAL_MS);
 	taskFinisherTimer.unref();
 
+	// Delivers messages held while their recipient was asking for approval or not running.
+	let isInboxFlushing = false;
+	const agentInboxTimer = setInterval(() => {
+		if (isInboxFlushing) {
+			return;
+		}
+		isInboxFlushing = true;
+		const workspaces = deps.workspaceRegistry
+			.listManagedWorkspaces()
+			.flatMap(({ workspaceId, workspacePath }) => (workspacePath ? [{ workspaceId, workspacePath }] : []));
+		void Promise.all(workspaces.map(async (workspace) => await agentInbox.flush(workspace)))
+			.catch((error: unknown) => process.stderr.write(`[agent inbox] ${String(error)}\n`))
+			.finally(() => {
+				isInboxFlushing = false;
+			});
+	}, AGENT_INBOX_FLUSH_INTERVAL_MS);
+	agentInboxTimer.unref();
+
 	const activeWorkspaceId = deps.workspaceRegistry.getActiveWorkspaceId();
 	const url = activeWorkspaceId
 		? buildKanbanRuntimeUrl(`/${encodeURIComponent(activeWorkspaceId)}`)
@@ -568,6 +596,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		url,
 		close: async () => {
 			clearInterval(taskFinisherTimer);
+			clearInterval(agentInboxTimer);
 			await Promise.all(
 				Array.from(clineTaskSessionServiceByWorkspaceId.values()).map(async (service) => {
 					await service.dispose();

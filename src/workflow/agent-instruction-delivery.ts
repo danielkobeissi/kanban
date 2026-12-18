@@ -17,11 +17,18 @@ export interface AgentInstructionDeliveryDependencies {
 /** Typing into an agent that is asking for permission could answer the question, so never do it. */
 export function isAwaitingApproval(summary: RuntimeTaskSessionSummary): boolean {
 	const activity = summary.latestHookActivity;
-	return (
-		activity?.hookEventName?.toLowerCase() === "permissionrequest" ||
-		activity?.notificationType === "permission_prompt" ||
-		activity?.notificationType === "permission.asked"
-	);
+	if (!activity) {
+		return false;
+	}
+	const eventName = activity.hookEventName?.toLowerCase() ?? "";
+	if (eventName === "permissionrequest") {
+		return true;
+	}
+	// A hook keeps the last notification type until a newer one replaces it, so it only counts while
+	// the latest event is that notification. After the prompt is answered, e.g. PostToolUse, it is stale.
+	const isPermissionNotice =
+		activity.notificationType === "permission_prompt" || activity.notificationType === "permission.asked";
+	return isPermissionNotice && (eventName === "" || eventName === "notification");
 }
 
 function canTakeInstruction(summary: RuntimeTaskSessionSummary): boolean {
@@ -45,25 +52,34 @@ export function createAgentInstructionDelivery(deps: AgentInstructionDeliveryDep
 			.sort((left, right) => right.updatedAt - left.updatedAt)[0];
 		const agentName = input.target === "task_agent" ? "the task's agent" : "the Kanban Agent";
 		if (!session) {
-			return { delivered: false, reason: `${agentName} is not running` };
+			return { delivered: false, reason: `${agentName} is not running`, code: "not_running" };
 		}
 		if (isAwaitingApproval(session)) {
-			return { delivered: false, reason: `${agentName} is waiting for an approval` };
+			return { delivered: false, reason: `${agentName} is waiting for an approval`, code: "awaiting_approval" };
 		}
 		if (clineSummaries.includes(session)) {
 			const sent = await clineService.sendTaskSessionInput(session.taskId, input.text, "act");
-			return sent ? { delivered: true } : { delivered: false, reason: `${agentName} did not accept it` };
+			return sent
+				? { delivered: true }
+				: { delivered: false, reason: `${agentName} did not accept it`, code: "rejected" };
 		}
 		// Bracketed paste keeps a multi-line instruction as one message; Enter submits it. Escape
 		// characters are dropped so the text cannot end the paste early.
 		const text = input.text.replaceAll("\u001b", "");
 		if (!terminalManager.writeInput(session.taskId, Buffer.from(`\u001b[200~${text}\u001b[201~`, "utf8"))) {
-			return { delivered: false, reason: `${agentName} is not running` };
+			return { delivered: false, reason: `${agentName} is not running`, code: "not_running" };
 		}
 		await new Promise<void>((resolve) => {
 			setTimeout(resolve, deps.submitDelayMs ?? PTY_SUBMIT_DELAY_MS);
 		});
+		// Enter on a permission prompt would answer it, so check again just before pressing it.
+		const latest = terminalManager.getSummary(session.taskId);
+		if (latest && isAwaitingApproval(latest)) {
+			return { delivered: false, reason: `${agentName} started waiting for an approval`, code: "awaiting_approval" };
+		}
 		const submitted = terminalManager.writeInput(session.taskId, Buffer.from("\r", "utf8"));
-		return submitted ? { delivered: true } : { delivered: false, reason: `${agentName} stopped before it was sent` };
+		return submitted
+			? { delivered: true }
+			: { delivered: false, reason: `${agentName} stopped before it was sent`, code: "not_running" };
 	};
 }

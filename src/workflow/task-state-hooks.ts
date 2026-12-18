@@ -114,10 +114,17 @@ export interface DeliverInstructionInput {
 	text: string;
 }
 
+/** Why an instruction was not delivered: the agent is not running, is asking for approval, or refused it. */
+export type DeliverInstructionFailureCode = "not_running" | "awaiting_approval" | "rejected";
+
+export type DeliverInstructionResult =
+	| { delivered: true }
+	| { delivered: false; reason?: string; code?: DeliverInstructionFailureCode };
+
 export type DeliverInstruction = (
 	scope: TaskStateHookScope,
 	input: DeliverInstructionInput,
-) => Promise<{ delivered: boolean; reason?: string }>;
+) => Promise<DeliverInstructionResult>;
 
 /** Instructions sent while a move to Review or Done is about to happen. */
 function selectBeforeInstructionHooks(

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { createDefaultSummary } from "../../../src/cline-sdk/cline-session-state";
 import type { RuntimeTaskSessionSummary } from "../../../src/core/api-contract";
-import { createAgentInstructionDelivery } from "../../../src/workflow/agent-instruction-delivery";
+import { createAgentInstructionDelivery, isAwaitingApproval } from "../../../src/workflow/agent-instruction-delivery";
 
 const scope = { workspaceId: "workspace-1", workspacePath: "/repo" };
 
@@ -14,6 +14,7 @@ function createDelivery(terminalSummaries: RuntimeTaskSessionSummary[]) {
 	const writes: string[] = [];
 	const terminalManager = {
 		listSummaries: () => terminalSummaries,
+		getSummary: (taskId: string) => terminalSummaries.find((entry) => entry.taskId === taskId) ?? null,
 		writeInput: vi.fn((_taskId: string, data: Buffer) => {
 			writes.push(data.toString("utf8"));
 			return terminalSummaries[0] ?? null;
@@ -56,6 +57,26 @@ describe("createAgentInstructionDelivery", () => {
 
 		expect(result).toMatchObject({ delivered: false, reason: expect.stringContaining("approval") });
 		expect(writes).toEqual([]);
+	});
+
+	it("treats a permission notification as pending only while it is the latest hook event", () => {
+		const activity = {
+			activityText: null,
+			toolName: null,
+			toolInputSummary: null,
+			finalMessage: null,
+			notificationType: "permission_prompt",
+			source: "claude",
+		};
+		expect(isAwaitingApproval(summary({ latestHookActivity: { ...activity, hookEventName: "Notification" } }))).toBe(
+			true,
+		);
+		// After the prompt is answered the hook keeps the old notification type; it must not block delivery.
+		expect(
+			isAwaitingApproval(
+				summary({ state: "running", latestHookActivity: { ...activity, hookEventName: "PostToolUse" } }),
+			),
+		).toBe(false);
 	});
 
 	it("finds this project's Kanban Agent, and reports when it is not running", async () => {
