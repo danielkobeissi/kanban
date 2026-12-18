@@ -6,8 +6,10 @@ import { WebSocket, WebSocketServer } from "ws";
 import type { ClineTaskMessage, ClineTaskSessionService } from "../cline-sdk/cline-task-session-service";
 import type {
 	RuntimeClineMcpServerAuthStatus,
+	RuntimeIndicationApproval,
 	RuntimeStateStreamClineSessionContextUpdatedMessage,
 	RuntimeStateStreamErrorMessage,
+	RuntimeStateStreamIndicationApprovalsMessage,
 	RuntimeStateStreamMcpAuthUpdatedMessage,
 	RuntimeStateStreamMessage,
 	RuntimeStateStreamProjectsMessage,
@@ -58,6 +60,8 @@ export interface RuntimeStateHub {
 	broadcastClineMcpAuthStatusesUpdated: (statuses: RuntimeClineMcpServerAuthStatus[]) => void;
 	bumpClineSessionContextVersion: () => void;
 	broadcastTaskReadyForReview: (workspaceId: string, taskId: string) => void;
+	/** Sends the commands waiting for approval to the project's open boards. */
+	broadcastIndicationApprovals: (workspaceId: string, approvals: RuntimeIndicationApproval[]) => void;
 	/** Whether a board page showing this project is connected. */
 	hasConnectedClients: (workspaceId: string) => boolean;
 	/** Sends one task's session status to the project's open boards. */
@@ -344,6 +348,21 @@ export function createRuntimeStateHub(deps: CreateRuntimeStateHubDependencies): 
 		}
 	};
 
+	const broadcastIndicationApprovals = (workspaceId: string, approvals: RuntimeIndicationApproval[]) => {
+		const runtimeClients = runtimeStateClientsByWorkspaceId.get(workspaceId);
+		if (!runtimeClients || runtimeClients.size === 0) {
+			return;
+		}
+		const payload: RuntimeStateStreamIndicationApprovalsMessage = {
+			type: "indication_approvals_updated",
+			workspaceId,
+			approvals,
+		};
+		for (const client of runtimeClients) {
+			sendRuntimeStateMessage(client, payload);
+		}
+	};
+
 	runtimeStateWebSocketServer.on("connection", async (client: WebSocket, context: unknown) => {
 		client.on("close", () => {
 			cleanupRuntimeStateClient(client);
@@ -559,6 +578,7 @@ export function createRuntimeStateHub(deps: CreateRuntimeStateHubDependencies): 
 		broadcastClineMcpAuthStatusesUpdated,
 		bumpClineSessionContextVersion,
 		broadcastTaskReadyForReview,
+		broadcastIndicationApprovals,
 		hasConnectedClients: (workspaceId) => (runtimeStateClientsByWorkspaceId.get(workspaceId)?.size ?? 0) > 0,
 		broadcastTaskSessionSummary: queueTaskSessionSummaryBroadcast,
 		close: async () => {

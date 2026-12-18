@@ -52,6 +52,9 @@ import {
 import { isHomeAgentSessionId, parseHomeAgentSessionId } from "../core/home-agent-session";
 import { buildTaskRestartPrompt } from "../core/task-session-staleness";
 import { resolveTaskTitle } from "../core/task-title.js";
+import { buildProjectIndicationsPromptSection, type IndicationAgentRole } from "../indications/indications-prompt";
+import { listProjectIndications } from "../indications/indications-store";
+import { resolveAppendSystemPromptCommandPrefix } from "../prompts/append-system-prompt";
 import { openInBrowser } from "../server/browser";
 import { noteKanbanChatMessage, startKanbanChat } from "../state/workspace-state";
 import { buildRuntimeConfigResponse, resolveAgentCommand } from "../terminal/agent-registry";
@@ -233,6 +236,13 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 				const projectRules = isHomeAgentSessionId(body.taskId)
 					? ""
 					: await readProjectRules(workspaceScope.workspacePath);
+				const indicationsFor = async (role: IndicationAgentRole) =>
+					buildProjectIndicationsPromptSection(await listProjectIndications(workspaceScope.workspaceId), {
+						role,
+						workspaceId: workspaceScope.workspaceId,
+						kanbanCommand: resolveAppendSystemPromptCommandPrefix(),
+						taskId: body.taskId,
+					});
 				let executorPrompt = kickoffPrompt;
 				if (
 					plannerSettings.enabled &&
@@ -257,6 +267,7 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 							settings: plannerSettings,
 							reuseExistingPlan: isRestart,
 							projectRules,
+							indicationsSection: await indicationsFor("planner"),
 						});
 					} catch (error) {
 						const message = error instanceof Error ? error.message : String(error);
@@ -273,6 +284,13 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 					}
 				}
 				executorPrompt = buildExecutorPromptWithRules(executorPrompt, projectRules);
+				// The Kanban Agent gets its indications in its system prompt instead.
+				if (!isHomeAgentSessionId(body.taskId) && executorPrompt.trim()) {
+					const executorIndications = await indicationsFor("taskAgent");
+					if (executorIndications) {
+						executorPrompt = `${executorPrompt.trimEnd()}\n\n---\n${executorIndications}`;
+					}
+				}
 				if (deps.taskStateHooks && !body.resumeFromTrash && !isHomeAgentSessionId(body.taskId)) {
 					const instructions = await deps.taskStateHooks.getKickoffInstructions(workspaceScope);
 					if (instructions && executorPrompt.trim()) {
@@ -448,6 +466,15 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 					taskPrompt: body.taskPrompt,
 					settings: reviewerSettings,
 					projectRules: await readProjectRules(workspaceScope.workspacePath),
+					indicationsSection: buildProjectIndicationsPromptSection(
+						await listProjectIndications(workspaceScope.workspaceId),
+						{
+							role: "reviewer",
+							workspaceId: workspaceScope.workspaceId,
+							kanbanCommand: resolveAppendSystemPromptCommandPrefix(),
+							taskId: body.taskId,
+						},
+					),
 				});
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);

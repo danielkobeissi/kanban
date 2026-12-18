@@ -7,6 +7,7 @@ import type {
 	RuntimeTaskSessionSummary,
 	RuntimeWorkspaceStateResponse,
 } from "../core/api-contract";
+import { redactKnownSecretsInBuffer } from "../indications/secret-leak-registry";
 import {
 	listWorkspaceIndexEntries,
 	loadWorkspaceBoardById,
@@ -238,7 +239,7 @@ export async function createWorkspaceRegistry(deps: CreateWorkspaceRegistryDepen
 			return loaded;
 		}
 		const loading = (async () => {
-			const manager = new TerminalSessionManager();
+			const manager = new TerminalSessionManager({ redactOutput: redactKnownSecretsInBuffer });
 			try {
 				const existingWorkspace = await loadWorkspaceState(repoPath);
 				manager.hydrateFromRecord(existingWorkspace.sessions);

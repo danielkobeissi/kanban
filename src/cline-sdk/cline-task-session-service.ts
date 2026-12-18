@@ -109,6 +109,8 @@ export interface CreateInMemoryClineTaskSessionServiceOptions {
 	createMessageRepository?: () => ClineMessageRepository;
 	createRuntimeSetup?: (workspacePath: string) => Promise<ClineRuntimeSetup>;
 	watcherRegistry?: ClineWatcherRegistry;
+	/** Hides secret values in the messages handed to the browser. */
+	redactText?: (text: string) => string;
 }
 
 function toErrorMessage(error: unknown): string {
@@ -180,7 +182,9 @@ export class InMemoryClineTaskSessionService implements ClineTaskSessionService 
 
 	constructor(options: CreateInMemoryClineTaskSessionServiceOptions = {}) {
 		const createSessionRuntime = options.createSessionRuntime ?? createInMemoryClineSessionRuntime;
-		const createMessageRepository = options.createMessageRepository ?? createInMemoryClineMessageRepository;
+		const createMessageRepository =
+			options.createMessageRepository ??
+			(() => createInMemoryClineMessageRepository({ redactText: options.redactText }));
 		this.watcherRegistry =
 			options.watcherRegistry ??
 			createClineWatcherRegistry({

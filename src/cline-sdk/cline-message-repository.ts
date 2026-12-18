@@ -37,11 +37,28 @@ export interface ClineMessageRepository {
 }
 
 // Own the in-memory task entries plus summary and message fanout, so future SDK-backed hydration can slot in behind one boundary.
+export interface ClineMessageRepositoryOptions {
+	/** Hides secret values in message text. Applied to everything this repository hands out. */
+	redactText?: (text: string) => string;
+}
+
 export class InMemoryClineMessageRepository implements ClineMessageRepository {
+	private readonly redactText: (text: string) => string;
 	private readonly entries = new Map<string, ClineTaskSessionEntry>();
 	private readonly hydratedMessagesByTaskId = new Map<string, ClineTaskMessage[]>();
 	private readonly summaryListeners = new Set<(summary: RuntimeTaskSessionSummary) => void>();
 	private readonly messageListeners = new Set<(taskId: string, message: ClineTaskMessage) => void>();
+
+	constructor(options: ClineMessageRepositoryOptions = {}) {
+		this.redactText = options.redactText ?? ((text) => text);
+	}
+
+	/** A copy of the message for listeners and readers, with secret values hidden. */
+	private toOutgoing(message: ClineTaskMessage): ClineTaskMessage {
+		const copy = cloneMessage(message);
+		copy.content = this.redactText(copy.content);
+		return copy;
+	}
 
 	onSummary(listener: (summary: RuntimeTaskSessionSummary) => void): () => void {
 		this.summaryListeners.add(listener);
@@ -82,10 +99,10 @@ export class InMemoryClineMessageRepository implements ClineMessageRepository {
 	listMessages(taskId: string): ClineTaskMessage[] {
 		const entry = this.entries.get(taskId);
 		if (entry) {
-			return entry.messages.map((message) => cloneMessage(message));
+			return entry.messages.map((message) => this.toOutgoing(message));
 		}
 		const hydratedMessages = this.hydratedMessagesByTaskId.get(taskId);
-		return hydratedMessages ? hydratedMessages.map((message) => cloneMessage(message)) : [];
+		return hydratedMessages ? hydratedMessages.map((message) => this.toOutgoing(message)) : [];
 	}
 
 	async hydrateTaskMessages(
@@ -94,11 +111,11 @@ export class InMemoryClineMessageRepository implements ClineMessageRepository {
 	): Promise<ClineTaskMessage[]> {
 		const liveEntry = this.entries.get(taskId);
 		if (liveEntry) {
-			return liveEntry.messages.map((message) => cloneMessage(message));
+			return liveEntry.messages.map((message) => this.toOutgoing(message));
 		}
 		const cachedMessages = this.hydratedMessagesByTaskId.get(taskId);
 		if (cachedMessages) {
-			return cachedMessages.map((message) => cloneMessage(message));
+			return cachedMessages.map((message) => this.toOutgoing(message));
 		}
 		const persistedSession = await loadPersistedSession();
 		if (!persistedSession) {
@@ -106,7 +123,7 @@ export class InMemoryClineMessageRepository implements ClineMessageRepository {
 		}
 		const hydratedMessages = hydratePersistedSessionMessages(taskId, persistedSession.messages);
 		this.hydratedMessagesByTaskId.set(taskId, hydratedMessages);
-		return hydratedMessages.map((message) => cloneMessage(message));
+		return hydratedMessages.map((message) => this.toOutgoing(message));
 	}
 
 	emitSummary(summary: RuntimeTaskSessionSummary): void {
@@ -117,7 +134,7 @@ export class InMemoryClineMessageRepository implements ClineMessageRepository {
 	}
 
 	emitMessage(taskId: string, message: ClineTaskMessage): void {
-		const snapshot = cloneMessage(message);
+		const snapshot = this.toOutgoing(message);
 		for (const listener of this.messageListeners) {
 			listener(taskId, snapshot);
 		}
@@ -142,8 +159,10 @@ export class InMemoryClineMessageRepository implements ClineMessageRepository {
 	}
 }
 
-export function createInMemoryClineMessageRepository(): ClineMessageRepository {
-	return new InMemoryClineMessageRepository();
+export function createInMemoryClineMessageRepository(
+	options: ClineMessageRepositoryOptions = {},
+): ClineMessageRepository {
+	return new InMemoryClineMessageRepository(options);
 }
 
 export function createTaskEntryFromPersistedSession(

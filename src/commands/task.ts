@@ -245,7 +245,7 @@ function resolveTaskCommandTarget(input: TaskCommandTarget, commandName: string)
 	throw new Error(`${commandName} requires either --task-id or --column.`);
 }
 
-function createRuntimeTrpcClient(workspaceId: string | null) {
+export function createRuntimeTrpcClient(workspaceId: string | null) {
 	return createTRPCProxyClient<RuntimeAppRouter>({
 		links: [
 			httpBatchLink({
@@ -838,6 +838,37 @@ async function startTask(input: { cwd: string; taskId: string; projectPath?: str
 			workspacePath: workspaceRepoPath,
 		},
 	};
+}
+
+/**
+ * Creates a task and starts it, without the planner. Scheduled indications use it so that every
+ * run starts from the same saved definition.
+ */
+export async function createAndStartTask(input: {
+	repoPath: string;
+	title: string;
+	prompt: string;
+	baseRef?: string;
+	agentId?: RuntimeAgentId;
+	clineSettings?: RuntimeTaskClineSettings;
+	autoReviewEnabled: boolean;
+	autoReviewMode: "commit" | "pr";
+}): Promise<string> {
+	const created = await createTask({
+		cwd: input.repoPath,
+		projectPath: input.repoPath,
+		title: input.title,
+		prompt: input.prompt,
+		baseRef: input.baseRef?.trim() || undefined,
+		skipPlanner: true,
+		autoReviewEnabled: input.autoReviewEnabled,
+		autoReviewMode: input.autoReviewMode,
+		agentId: input.agentId,
+		clineSettings: input.clineSettings,
+	});
+	const task = created.task as { id: string };
+	await startTask({ cwd: input.repoPath, taskId: task.id, projectPath: input.repoPath });
+	return task.id;
 }
 
 interface TrashTaskExecutionResult {

@@ -2,6 +2,7 @@ import { useEffect, useReducer } from "react";
 
 import type {
 	RuntimeClineMcpServerAuthStatus,
+	RuntimeIndicationApproval,
 	RuntimeProjectSummary,
 	RuntimeStateStreamClineSessionContextUpdatedMessage,
 	RuntimeStateStreamMcpAuthUpdatedMessage,
@@ -62,6 +63,8 @@ export interface UseRuntimeStateStreamResult {
 	hasReceivedSnapshot: boolean;
 	/** This window is the one that reviews, commits and moves cards on its own. */
 	isAutomationLeader: boolean;
+	/** Commands waiting for the user to allow them to use an indication's secrets. */
+	indicationApprovals: RuntimeIndicationApproval[] | null;
 }
 
 interface RuntimeStateStreamStore {
@@ -80,6 +83,7 @@ interface RuntimeStateStreamStore {
 	hasReceivedSnapshot: boolean;
 	/** This window is the one that reviews, commits and moves cards on its own. */
 	isAutomationLeader: boolean;
+	indicationApprovals: RuntimeIndicationApproval[] | null;
 }
 
 type RuntimeStateStreamAction =
@@ -96,6 +100,7 @@ type RuntimeStateStreamAction =
 	| { type: "task_chat_cleared"; payload: RuntimeStateStreamTaskChatClearedMessage }
 	| { type: "workspace_metadata_updated"; workspaceMetadata: RuntimeWorkspaceMetadata }
 	| { type: "task_ready_for_review"; payload: RuntimeStateStreamTaskReadyForReviewMessage }
+	| { type: "indication_approvals_updated"; approvals: RuntimeIndicationApproval[] }
 	| { type: "mcp_auth_updated"; payload: RuntimeStateStreamMcpAuthUpdatedMessage }
 	| { type: "cline_session_context_updated"; payload: RuntimeStateStreamClineSessionContextUpdatedMessage }
 	| { type: "workspace_state_updated"; workspaceState: RuntimeWorkspaceStateResponse }
@@ -119,6 +124,7 @@ function createInitialRuntimeStateStreamStore(requestedWorkspaceId: string | nul
 		isRuntimeDisconnected: false,
 		hasReceivedSnapshot: false,
 		isAutomationLeader: false,
+		indicationApprovals: null,
 	};
 }
 
@@ -170,6 +176,7 @@ function runtimeStateStreamReducer(
 			isRuntimeDisconnected: false,
 			hasReceivedSnapshot: false,
 			isAutomationLeader: false,
+			indicationApprovals: null,
 			latestMcpAuthStatuses: state.latestMcpAuthStatuses,
 			clineSessionContextVersion: state.clineSessionContextVersion,
 			taskChatClearedVersion: state.taskChatClearedVersion,
@@ -207,10 +214,14 @@ function runtimeStateStreamReducer(
 			isRuntimeDisconnected: false,
 			hasReceivedSnapshot: true,
 			isAutomationLeader: state.isAutomationLeader,
+			indicationApprovals: state.indicationApprovals,
 		};
 	}
 	if (action.type === "automation_leader_updated") {
 		return { ...state, isAutomationLeader: action.isLeader };
+	}
+	if (action.type === "indication_approvals_updated") {
+		return { ...state, indicationApprovals: action.approvals };
 	}
 	if (action.type === "projects_updated") {
 		const didProjectChange = action.nextProjectId !== state.currentProjectId;
@@ -463,6 +474,12 @@ export function useRuntimeStateStream(requestedWorkspaceId: string | null): UseR
 						});
 						return;
 					}
+					if (payload.type === "indication_approvals_updated") {
+						if (payload.workspaceId === activeWorkspaceId) {
+							dispatch({ type: "indication_approvals_updated", approvals: payload.approvals });
+						}
+						return;
+					}
 					if (payload.type === "automation_leader_updated") {
 						if (payload.workspaceId === activeWorkspaceId) {
 							dispatch({ type: "automation_leader_updated", isLeader: payload.isLeader });
@@ -540,5 +557,6 @@ export function useRuntimeStateStream(requestedWorkspaceId: string | null): UseR
 		isRuntimeDisconnected: state.isRuntimeDisconnected,
 		hasReceivedSnapshot: state.hasReceivedSnapshot,
 		isAutomationLeader: state.isAutomationLeader,
+		indicationApprovals: state.indicationApprovals,
 	};
 }

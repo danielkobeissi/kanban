@@ -19,6 +19,14 @@ import {
 	parseWorktreeDeleteRequest,
 	parseWorktreeEnsureRequest,
 } from "../core/api-validation";
+import { getIndicationApprovalRegistry } from "../indications/indication-approvals";
+import {
+	checkProjectIndicationSecret,
+	loadProjectIndicationsResponse,
+	requestIndicationApproval,
+	saveProjectIndicationsResponse,
+} from "../indications/indications-api";
+import { getRuntimeIndicationScheduler } from "../indications/runtime-indication-scheduler";
 import {
 	activateKanbanChat,
 	loadKanbanChatMessages,
@@ -347,6 +355,35 @@ export function createWorkspaceApi(deps: CreateWorkspaceApiDependencies): Runtim
 				repoPath: workspaceScope.workspacePath,
 				taskId: body.taskId,
 			});
+		},
+		loadIndications: async (workspaceScope) => {
+			return await loadProjectIndicationsResponse(workspaceScope.workspaceId);
+		},
+		saveIndications: async (workspaceScope, input) => {
+			return await saveProjectIndicationsResponse(workspaceScope.workspaceId, input);
+		},
+		checkIndicationSecret: async (workspaceScope, input) => {
+			return await checkProjectIndicationSecret(workspaceScope.workspaceId, input);
+		},
+		requestIndicationApproval: async (workspaceScope, input) => {
+			return await requestIndicationApproval(workspaceScope.workspaceId, input);
+		},
+		listIndicationApprovals: (workspaceScope) => {
+			return getIndicationApprovalRegistry().list(workspaceScope.workspaceId);
+		},
+		decideIndicationApproval: (workspaceScope, input) => {
+			return getIndicationApprovalRegistry().decide(workspaceScope.workspaceId, input.approvalId, input.approved);
+		},
+		runIndicationNow: async (workspaceScope, input) => {
+			try {
+				const run = await getRuntimeIndicationScheduler().runNow(
+					{ workspaceId: workspaceScope.workspaceId, repoPath: workspaceScope.workspacePath },
+					input.indicationId,
+				);
+				return { ok: run.outcome === "started", run, ...(run.message ? { error: run.message } : {}) };
+			} catch (error) {
+				return { ok: false, run: null, error: error instanceof Error ? error.message : String(error) };
+			}
 		},
 		runTaskStateBeforeHooks: async (workspaceScope, input) => {
 			const hooks = deps.taskStateHooks;

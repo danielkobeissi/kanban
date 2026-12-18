@@ -14,13 +14,18 @@ function withRulesSection(section: string): string {
 	return section ? `\n${section}\n` : "";
 }
 
-export function buildPlannerPrompt(taskPrompt: string, projectRules = ""): string {
+/**
+ * @param indicationsSection the project's indications for the planner, already rendered; it names
+ * secrets but never holds their values.
+ */
+export function buildPlannerPrompt(taskPrompt: string, projectRules = "", indicationsSection = ""): string {
 	const rulesSection = withRulesSection(
 		buildProjectRulesPromptSection(
 			projectRules,
 			"Your plan must follow them, and must call out in Risks any step where a rule applies.",
 		),
 	);
+	const indications = withRulesSection(indicationsSection);
 	return `You are the PLANNER for a coding task. Another agent (the executor) will implement the task in this repository after you. You must not edit any files. ${READ_ONLY_NOTE}
 
 Read the codebase as much as you need, then write an implementation plan the executor can follow without re-doing your research.
@@ -33,7 +38,7 @@ The plan must include:
 5. Risks: edge cases, conventions to follow, and anything the executor must not break.
 
 Reply with the plan only, in Markdown. No preamble.
-${rulesSection}
+${rulesSection}${indications}
 <task>
 ${taskPrompt.trim()}
 </task>`;
@@ -71,6 +76,8 @@ export interface BuildReviewerPromptInput {
 	diff: string;
 	plan: string | null;
 	projectRules?: string;
+	/** The project's indications for the reviewer, already rendered. */
+	indicationsSection?: string;
 }
 
 export function buildReviewerPrompt(input: BuildReviewerPromptInput): string {
@@ -88,6 +95,7 @@ ${input.plan.trim()}
 		),
 	);
 	const hasRules = rulesSection.length > 0;
+	const indications = withRulesSection(input.indicationsSection ?? "");
 	return `You are the REVIEWER for a coding task. An executor agent implemented the task below in this worktree. You must not edit any files. ${READ_ONLY_NOTE}
 
 Review the change against the task${input.plan ? " and the implementation plan" : ""}. You may read files in the worktree to check context. Focus on:
@@ -101,7 +109,7 @@ Do not request changes for style preferences or optional polish.
 <task>
 ${input.taskPrompt.trim()}
 </task>
-${planSection}${rulesSection}
+${planSection}${rulesSection}${indications}
 <diff base="${input.baseRef}">
 ${input.diff}
 </diff>

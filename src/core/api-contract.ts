@@ -464,6 +464,30 @@ export const runtimeStateStreamAutomationLeaderMessageSchema = z.object({
 });
 export type RuntimeStateStreamAutomationLeaderMessage = z.infer<typeof runtimeStateStreamAutomationLeaderMessageSchema>;
 
+/** A command waiting for the user to allow it to use an indication's secrets. */
+export const runtimeIndicationApprovalSchema = z.object({
+	id: z.string(),
+	workspaceId: z.string(),
+	indicationId: z.string(),
+	indicationTitle: z.string(),
+	taskId: z.string().nullable(),
+	/** The command as the agent wrote it. Secret values are never part of it: they arrive as environment variables. */
+	command: z.string(),
+	secretNames: z.array(z.string()),
+	requestedAt: z.number(),
+	expiresAt: z.number(),
+});
+export type RuntimeIndicationApproval = z.infer<typeof runtimeIndicationApprovalSchema>;
+
+export const runtimeStateStreamIndicationApprovalsMessageSchema = z.object({
+	type: z.literal("indication_approvals_updated"),
+	workspaceId: z.string(),
+	approvals: z.array(runtimeIndicationApprovalSchema),
+});
+export type RuntimeStateStreamIndicationApprovalsMessage = z.infer<
+	typeof runtimeStateStreamIndicationApprovalsMessageSchema
+>;
+
 export const runtimeStateStreamErrorMessageSchema = z.object({
 	type: z.literal("error"),
 	message: z.string(),
@@ -482,6 +506,7 @@ export const runtimeStateStreamMessageSchema = z.discriminatedUnion("type", [
 	runtimeStateStreamMcpAuthUpdatedMessageSchema,
 	runtimeStateStreamClineSessionContextUpdatedMessageSchema,
 	runtimeStateStreamAutomationLeaderMessageSchema,
+	runtimeStateStreamIndicationApprovalsMessageSchema,
 	runtimeStateStreamErrorMessageSchema,
 ]);
 export type RuntimeStateStreamMessage = z.infer<typeof runtimeStateStreamMessageSchema>;
@@ -1094,6 +1119,196 @@ export const runtimeConfigSaveRequestSchema = z.object({
 	projectRules: z.string().optional(),
 });
 export type RuntimeConfigSaveRequest = z.infer<typeof runtimeConfigSaveRequestSchema>;
+
+// Project indications: per-project instructions for agents, with optional secrets.
+// Secret values are write-only: responses carry only whether a value is set.
+export const runtimeIndicationAudienceSchema = z.object({
+	taskAgent: z.boolean(),
+	kanbanAgent: z.boolean(),
+	planner: z.boolean(),
+	reviewer: z.boolean(),
+});
+export type RuntimeIndicationAudience = z.infer<typeof runtimeIndicationAudienceSchema>;
+
+export const runtimeIndicationSecretKindSchema = z.enum(["text", "file"]);
+export type RuntimeIndicationSecretKind = z.infer<typeof runtimeIndicationSecretKindSchema>;
+
+export const runtimeIndicationSecretSummarySchema = z.object({
+	name: z.string(),
+	description: z.string(),
+	kind: runtimeIndicationSecretKindSchema,
+	/** "local": encrypted by Kanban. "vault": read from an external vault each time it is used. */
+	source: z.enum(["local", "vault"]),
+	/** The vault reference, for example azure-keyvault://my-vault/prod-ssh-password. Not secret. */
+	ref: z.string().nullable(),
+	updatedAt: z.number(),
+});
+export type RuntimeIndicationSecretSummary = z.infer<typeof runtimeIndicationSecretSummarySchema>;
+
+/** When a scheduled indication runs. Times are the computer's local time. */
+export const runtimeIndicationCadenceSchema = z.discriminatedUnion("kind", [
+	z.object({
+		kind: z.literal("interval"),
+		everyMinutes: z
+			.number()
+			.int()
+			.min(5)
+			.max(60 * 24 * 31),
+	}),
+	z.object({
+		kind: z.literal("daily"),
+		time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/u, "Use HH:MM."),
+		/** 0 is Sunday. Empty means every day. */
+		weekdays: z.array(z.number().int().min(0).max(6)).default([]),
+	}),
+]);
+export type RuntimeIndicationCadence = z.infer<typeof runtimeIndicationCadenceSchema>;
+
+/** Everything a scheduled run is started with, fixed when the schedule is saved, so every run is the same. */
+export const runtimeIndicationRunDefinitionSchema = z.object({
+	prompt: z.string(),
+	agentId: runtimeAgentIdSchema.nullable().default(null),
+	clineSettings: runtimeTaskClineSettingsSchema.optional(),
+	/** Empty means the project's current branch at run time. */
+	baseRef: z.string().default(""),
+	autoReviewEnabled: z.boolean().default(false),
+	autoReviewMode: z.enum(["commit", "pr"]).default("commit"),
+});
+export type RuntimeIndicationRunDefinition = z.infer<typeof runtimeIndicationRunDefinitionSchema>;
+
+export const runtimeIndicationScheduleSchema = z.object({
+	enabled: z.boolean(),
+	cadence: runtimeIndicationCadenceSchema,
+	run: runtimeIndicationRunDefinitionSchema,
+});
+export type RuntimeIndicationSchedule = z.infer<typeof runtimeIndicationScheduleSchema>;
+
+export const runtimeIndicationRunRecordSchema = z.object({
+	at: z.string(),
+	indicationId: z.string(),
+	trigger: z.enum(["schedule", "manual"]),
+	outcome: z.enum(["started", "skipped", "failed"]),
+	taskId: z.string().nullable(),
+	message: z.string().nullable(),
+});
+export type RuntimeIndicationRunRecord = z.infer<typeof runtimeIndicationRunRecordSchema>;
+
+export const runtimeProjectIndicationSchema = z.object({
+	id: z.string(),
+	title: z.string(),
+	whenToUse: z.string(),
+	instructions: z.string(),
+	audience: runtimeIndicationAudienceSchema,
+	/** Ask the user before each command that uses this indication's secrets. */
+	requireApproval: z.boolean(),
+	secrets: z.array(runtimeIndicationSecretSummarySchema),
+	schedule: runtimeIndicationScheduleSchema.nullable(),
+	/** When the schedule was last saved; the first scheduled run is counted from here. */
+	scheduleUpdatedAt: z.number().nullable(),
+	updatedAt: z.number(),
+});
+export type RuntimeProjectIndication = z.infer<typeof runtimeProjectIndicationSchema>;
+
+export const runtimeProjectIndicationsResponseSchema = z.object({
+	indications: z.array(runtimeProjectIndicationSchema),
+	/** The latest runs, newest first. */
+	runs: z.array(runtimeIndicationRunRecordSchema).default([]),
+	/** Where the secrets key is kept, for example "Windows DPAPI". Null until a secret is first saved. */
+	keyStore: z.string().nullable(),
+});
+export type RuntimeProjectIndicationsResponse = z.infer<typeof runtimeProjectIndicationsResponseSchema>;
+
+export const runtimeIndicationSecretInputSchema = z.object({
+	name: z.string(),
+	description: z.string().default(""),
+	kind: runtimeIndicationSecretKindSchema.default("text"),
+	/** A new value. Leave it out to keep the value already saved under this name. */
+	value: z.string().optional(),
+	/** A vault reference instead of a value; Kanban then stores no value at all. */
+	ref: z.string().optional(),
+});
+export type RuntimeIndicationSecretInput = z.infer<typeof runtimeIndicationSecretInputSchema>;
+
+export const runtimeProjectIndicationInputSchema = z.object({
+	/** Leave it out for a new indication. */
+	id: z.string().optional(),
+	title: z.string(),
+	whenToUse: z.string().default(""),
+	instructions: z.string().default(""),
+	audience: runtimeIndicationAudienceSchema,
+	requireApproval: z.boolean().default(false),
+	secrets: z.array(runtimeIndicationSecretInputSchema).default([]),
+	schedule: runtimeIndicationScheduleSchema.nullable().default(null),
+});
+export type RuntimeProjectIndicationInput = z.infer<typeof runtimeProjectIndicationInputSchema>;
+
+/** Replaces the project's whole list: indications and secrets left out are deleted. */
+export const runtimeProjectIndicationsSaveRequestSchema = z.object({
+	indications: z.array(runtimeProjectIndicationInputSchema),
+});
+export type RuntimeProjectIndicationsSaveRequest = z.infer<typeof runtimeProjectIndicationsSaveRequestSchema>;
+
+export const runtimeProjectIndicationsSaveResponseSchema = z.object({
+	ok: z.boolean(),
+	indications: z.array(runtimeProjectIndicationSchema),
+	keyStore: z.string().nullable(),
+	/** Instructions that look like they hold a password or token, which belongs in a secret. */
+	warnings: z.array(z.string()),
+	error: z.string().optional(),
+});
+export type RuntimeProjectIndicationsSaveResponse = z.infer<typeof runtimeProjectIndicationsSaveResponseSchema>;
+
+export const runtimeIndicationApprovalRequestSchema = z.object({
+	indicationId: z.string().min(1),
+	taskId: z.string().nullable(),
+	command: z.string().max(8_000),
+});
+export type RuntimeIndicationApprovalRequest = z.infer<typeof runtimeIndicationApprovalRequestSchema>;
+export const runtimeIndicationApprovalResultSchema = z.object({
+	approved: z.boolean(),
+	reason: z.string().nullable(),
+});
+export type RuntimeIndicationApprovalResult = z.infer<typeof runtimeIndicationApprovalResultSchema>;
+export const runtimeIndicationApprovalDecisionSchema = z.object({
+	approvalId: z.string().min(1),
+	approved: z.boolean(),
+});
+export type RuntimeIndicationApprovalDecision = z.infer<typeof runtimeIndicationApprovalDecisionSchema>;
+export const runtimeIndicationApprovalsResponseSchema = z.object({
+	approvals: z.array(runtimeIndicationApprovalSchema),
+});
+
+/** Fingerprints of secret values an indication command used, so the runtime can hide leaks of them. */
+export const runtimeSecretFingerprintSchema = z.object({
+	name: z.string().regex(/^[A-Z_][A-Z0-9_]{0,63}$/u),
+	length: z.number().int().min(4).max(64_000),
+	rolling: z.number().int().min(0),
+	salt: z.string().min(1).max(64),
+	digest: z.string().min(1).max(128),
+});
+export const runtimeRegisterSecretFingerprintsRequestSchema = z.object({
+	fingerprints: z.array(runtimeSecretFingerprintSchema).max(200),
+});
+export type RuntimeRegisterSecretFingerprintsRequest = z.infer<typeof runtimeRegisterSecretFingerprintsRequestSchema>;
+export const runtimeRegisterSecretFingerprintsResponseSchema = z.object({ ok: z.boolean() });
+
+export const runtimeIndicationSecretCheckRequestSchema = z.object({ indicationId: z.string(), name: z.string() });
+export type RuntimeIndicationSecretCheckRequest = z.infer<typeof runtimeIndicationSecretCheckRequestSchema>;
+/** Whether a saved secret can be read. The value itself is never returned. */
+export const runtimeIndicationSecretCheckResponseSchema = z.object({
+	ok: z.boolean(),
+	error: z.string().optional(),
+});
+export type RuntimeIndicationSecretCheckResponse = z.infer<typeof runtimeIndicationSecretCheckResponseSchema>;
+
+export const runtimeIndicationRunNowRequestSchema = z.object({ indicationId: z.string() });
+export type RuntimeIndicationRunNowRequest = z.infer<typeof runtimeIndicationRunNowRequestSchema>;
+export const runtimeIndicationRunNowResponseSchema = z.object({
+	ok: z.boolean(),
+	run: runtimeIndicationRunRecordSchema.nullable(),
+	error: z.string().optional(),
+});
+export type RuntimeIndicationRunNowResponse = z.infer<typeof runtimeIndicationRunNowResponseSchema>;
 
 export const runtimeTaskSessionStartRequestSchema = z.object({
 	taskId: z.string(),

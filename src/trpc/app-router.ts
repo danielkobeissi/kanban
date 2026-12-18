@@ -4,7 +4,6 @@
 import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
 import { initTRPC, TRPCError } from "@trpc/server";
 import { z } from "zod";
-
 import type {
 	RuntimeClineAccountBalanceResponse,
 	RuntimeClineAccountOrganizationsResponse,
@@ -53,6 +52,14 @@ import type {
 	RuntimeGitSyncResponse,
 	RuntimeHookIngestRequest,
 	RuntimeHookIngestResponse,
+	RuntimeIndicationApproval,
+	RuntimeIndicationApprovalDecision,
+	RuntimeIndicationApprovalRequest,
+	RuntimeIndicationApprovalResult,
+	RuntimeIndicationRunNowRequest,
+	RuntimeIndicationRunNowResponse,
+	RuntimeIndicationSecretCheckRequest,
+	RuntimeIndicationSecretCheckResponse,
 	RuntimeKanbanChatActivateRequest,
 	RuntimeKanbanChatMessagesRequest,
 	RuntimeKanbanChatMessagesResponse,
@@ -63,6 +70,9 @@ import type {
 	RuntimeProjectAddRequest,
 	RuntimeProjectAddResponse,
 	RuntimeProjectDirectoryPickerResponse,
+	RuntimeProjectIndicationsResponse,
+	RuntimeProjectIndicationsSaveRequest,
+	RuntimeProjectIndicationsSaveResponse,
 	RuntimeProjectRemoveRequest,
 	RuntimeProjectRemoveResponse,
 	RuntimeProjectsResponse,
@@ -157,6 +167,14 @@ import {
 	runtimeGitSyncResponseSchema,
 	runtimeHookIngestRequestSchema,
 	runtimeHookIngestResponseSchema,
+	runtimeIndicationApprovalDecisionSchema,
+	runtimeIndicationApprovalRequestSchema,
+	runtimeIndicationApprovalResultSchema,
+	runtimeIndicationApprovalsResponseSchema,
+	runtimeIndicationRunNowRequestSchema,
+	runtimeIndicationRunNowResponseSchema,
+	runtimeIndicationSecretCheckRequestSchema,
+	runtimeIndicationSecretCheckResponseSchema,
 	runtimeKanbanChatActivateRequestSchema,
 	runtimeKanbanChatMessagesRequestSchema,
 	runtimeKanbanChatMessagesResponseSchema,
@@ -167,9 +185,14 @@ import {
 	runtimeProjectAddRequestSchema,
 	runtimeProjectAddResponseSchema,
 	runtimeProjectDirectoryPickerResponseSchema,
+	runtimeProjectIndicationsResponseSchema,
+	runtimeProjectIndicationsSaveRequestSchema,
+	runtimeProjectIndicationsSaveResponseSchema,
 	runtimeProjectRemoveRequestSchema,
 	runtimeProjectRemoveResponseSchema,
 	runtimeProjectsResponseSchema,
+	runtimeRegisterSecretFingerprintsRequestSchema,
+	runtimeRegisterSecretFingerprintsResponseSchema,
 	runtimeRunUpdateResponseSchema,
 	runtimeShellSessionStartRequestSchema,
 	runtimeShellSessionStartResponseSchema,
@@ -213,6 +236,7 @@ import {
 	runtimeWorktreeEnsureRequestSchema,
 	runtimeWorktreeEnsureResponseSchema,
 } from "../core/api-contract";
+import { registerSecretFingerprints } from "../indications/secret-leak-registry";
 
 export interface RuntimeTrpcWorkspaceScope {
 	workspaceId: string;
@@ -385,6 +409,25 @@ export interface RuntimeTrpcContext {
 			scope: RuntimeTrpcWorkspaceScope,
 			input: RuntimeTaskStateBeforeHooksRequest,
 		) => Promise<RuntimeTaskStateBeforeHooksResponse>;
+		loadIndications: (scope: RuntimeTrpcWorkspaceScope) => Promise<RuntimeProjectIndicationsResponse>;
+		saveIndications: (
+			scope: RuntimeTrpcWorkspaceScope,
+			input: RuntimeProjectIndicationsSaveRequest,
+		) => Promise<RuntimeProjectIndicationsSaveResponse>;
+		runIndicationNow: (
+			scope: RuntimeTrpcWorkspaceScope,
+			input: RuntimeIndicationRunNowRequest,
+		) => Promise<RuntimeIndicationRunNowResponse>;
+		checkIndicationSecret: (
+			scope: RuntimeTrpcWorkspaceScope,
+			input: RuntimeIndicationSecretCheckRequest,
+		) => Promise<RuntimeIndicationSecretCheckResponse>;
+		requestIndicationApproval: (
+			scope: RuntimeTrpcWorkspaceScope,
+			input: RuntimeIndicationApprovalRequest,
+		) => Promise<RuntimeIndicationApprovalResult>;
+		listIndicationApprovals: (scope: RuntimeTrpcWorkspaceScope) => RuntimeIndicationApproval[];
+		decideIndicationApproval: (scope: RuntimeTrpcWorkspaceScope, input: RuntimeIndicationApprovalDecision) => boolean;
 		searchFiles: (
 			scope: RuntimeTrpcWorkspaceScope,
 			input: RuntimeWorkspaceFileSearchRequest,
@@ -483,6 +526,13 @@ const gitSyncActionInputSchema = z.object({
 
 export const runtimeAppRouter = t.router({
 	runtime: t.router({
+		registerSecretFingerprints: t.procedure
+			.input(runtimeRegisterSecretFingerprintsRequestSchema)
+			.output(runtimeRegisterSecretFingerprintsResponseSchema)
+			.mutation(({ input }) => {
+				registerSecretFingerprints(input.fingerprints);
+				return { ok: true };
+			}),
 		getConfig: t.procedure.output(runtimeConfigResponseSchema).query(async ({ ctx }) => {
 			return await ctx.runtimeApi.loadConfig(ctx.workspaceScope);
 		}),
@@ -709,6 +759,40 @@ export const runtimeAppRouter = t.router({
 			.mutation(async ({ ctx, input }) => {
 				return await ctx.workspaceApi.runTaskStateBeforeHooks(ctx.workspaceScope, input);
 			}),
+		getIndications: workspaceProcedure.output(runtimeProjectIndicationsResponseSchema).query(async ({ ctx }) => {
+			return await ctx.workspaceApi.loadIndications(ctx.workspaceScope);
+		}),
+		saveIndications: workspaceProcedure
+			.input(runtimeProjectIndicationsSaveRequestSchema)
+			.output(runtimeProjectIndicationsSaveResponseSchema)
+			.mutation(async ({ ctx, input }) => {
+				return await ctx.workspaceApi.saveIndications(ctx.workspaceScope, input);
+			}),
+		runIndicationNow: workspaceProcedure
+			.input(runtimeIndicationRunNowRequestSchema)
+			.output(runtimeIndicationRunNowResponseSchema)
+			.mutation(async ({ ctx, input }) => {
+				return await ctx.workspaceApi.runIndicationNow(ctx.workspaceScope, input);
+			}),
+		checkIndicationSecret: workspaceProcedure
+			.input(runtimeIndicationSecretCheckRequestSchema)
+			.output(runtimeIndicationSecretCheckResponseSchema)
+			.mutation(async ({ ctx, input }) => {
+				return await ctx.workspaceApi.checkIndicationSecret(ctx.workspaceScope, input);
+			}),
+		requestIndicationApproval: workspaceProcedure
+			.input(runtimeIndicationApprovalRequestSchema)
+			.output(runtimeIndicationApprovalResultSchema)
+			.mutation(async ({ ctx, input }) => {
+				return await ctx.workspaceApi.requestIndicationApproval(ctx.workspaceScope, input);
+			}),
+		listIndicationApprovals: workspaceProcedure
+			.output(runtimeIndicationApprovalsResponseSchema)
+			.query(({ ctx }) => ({ approvals: ctx.workspaceApi.listIndicationApprovals(ctx.workspaceScope) })),
+		decideIndicationApproval: workspaceProcedure
+			.input(runtimeIndicationApprovalDecisionSchema)
+			.output(z.object({ ok: z.boolean() }))
+			.mutation(({ ctx, input }) => ({ ok: ctx.workspaceApi.decideIndicationApproval(ctx.workspaceScope, input) })),
 		commitTaskToBase: workspaceProcedure
 			.input(runtimeTaskCommitRequestSchema)
 			.output(runtimeTaskCommitResponseSchema)

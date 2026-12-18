@@ -8,6 +8,7 @@ import ora, { type Ora } from "ora";
 import packageJson from "../package.json" with { type: "json" };
 import { disposeCliTelemetryService } from "./cline-sdk/cline-telemetry-service.js";
 import { registerHooksCommand } from "./commands/hooks";
+import { registerIndicationsCommand } from "./commands/indications";
 import { registerTaskCommand } from "./commands/task";
 import { loadGlobalRuntimeConfig, loadRuntimeConfig } from "./config/runtime-config";
 import type { RuntimeCommandRunResponse } from "./core/api-contract";
@@ -396,6 +397,7 @@ async function startServer(): Promise<{
 		{ shutdownRuntimeServer },
 		{ collectProjectWorktreeTaskIdsForRemoval, createWorkspaceRegistry },
 		{ clearPendingUpdateNotification, getPendingUpdateNotification },
+		{ startRuntimeIndicationServices },
 	] = await Promise.all([
 		import("./projects/project-path.js"),
 		import("./server/directory-picker.js"),
@@ -405,6 +407,7 @@ async function startServer(): Promise<{
 		import("./server/shutdown-coordinator.js"),
 		import("./server/workspace-registry.js"),
 		import("./update/update.js"),
+		import("./indications/runtime-indication-services.js"),
 	]);
 	let runtimeStateHub: RuntimeStateHub | undefined;
 	const workspaceRegistry = await createWorkspaceRegistry({
@@ -495,7 +498,15 @@ async function startServer(): Promise<{
 		},
 	});
 
+	const indicationServices = startRuntimeIndicationServices({
+		broadcastApprovals: (workspaceId, approvals) => runtimeHub.broadcastIndicationApprovals(workspaceId, approvals),
+		warn: (message) => {
+			console.warn(`[kanban] ${message}`);
+		},
+	});
+
 	const close = async () => {
+		indicationServices.stop();
 		await runtimeServer.close();
 	};
 
@@ -697,6 +708,7 @@ function createProgram(invocationArgs: string[]): Command {
 	program.addOption(new Option("--agent <id>", "Deprecated compatibility flag. Ignored.").hideHelp());
 
 	registerTaskCommand(program);
+	registerIndicationsCommand(program);
 	registerHooksCommand(program);
 
 	program

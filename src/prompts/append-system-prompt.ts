@@ -8,6 +8,8 @@ import { isHomeAgentSessionId, parseHomeAgentSessionId } from "../core/home-agen
 import { resolveKanbanCommandParts } from "../core/kanban-command";
 import { buildShellCommandLine } from "../core/shell";
 import { TASK_SESSION_STALE_AFTER_MS } from "../core/task-session-staleness";
+import { buildProjectIndicationsPromptSection } from "../indications/indications-prompt";
+import { listProjectIndicationsSync } from "../indications/indications-store";
 import { readSharedKanbanChatIdSync } from "../state/workspace-state";
 import { detectAutoUpdateInstallation, UpdatePackageManager } from "../update/update";
 
@@ -337,7 +339,8 @@ export function resolveHomeAgentAppendSystemPrompt(
 	if (!isHomeAgentSessionId(taskId)) {
 		return null;
 	}
-	const prompt = renderAppendSystemPrompt(resolveAppendSystemPromptCommandPrefix(options), {
+	const commandPrefix = resolveAppendSystemPromptCommandPrefix(options);
+	const prompt = renderAppendSystemPrompt(commandPrefix, {
 		agentId: resolveHomeAgentId(taskId),
 	});
 	const rulesSection = projectPath
@@ -352,5 +355,12 @@ export function resolveHomeAgentAppendSystemPrompt(
 	const chatSection = chatId
 		? `\n# Your chat\n\nPass \`--chat-id ${chatId}\` to every \`task create\` command, so the task appears on this chat's board.\n`
 		: "";
-	return `${prompt}${chatSection}${rulesSection ? `\n${rulesSection}\n` : ""}`;
+	const indicationsSection = session
+		? buildProjectIndicationsPromptSection(listProjectIndicationsSync(session.workspaceId), {
+				role: "kanbanAgent",
+				workspaceId: session.workspaceId,
+				kanbanCommand: commandPrefix,
+			})
+		: "";
+	return `${prompt}${chatSection}${rulesSection ? `\n${rulesSection}\n` : ""}${indicationsSection ? `\n${indicationsSection}\n` : ""}`;
 }
