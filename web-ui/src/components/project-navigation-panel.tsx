@@ -1,20 +1,8 @@
 import * as Collapsible from "@radix-ui/react-collapsible";
-import {
-	BookKey,
-	CalendarClock,
-	ChevronDown,
-	ChevronUp,
-	ExternalLink,
-	Info,
-	Lightbulb,
-	Plus,
-	Trash2,
-	X,
-} from "lucide-react";
+import { BookKey, ChevronDown, ChevronUp, ExternalLink, Info, Lightbulb, Plus, Trash2, X } from "lucide-react";
 import { type MouseEvent as ReactMouseEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { canShowFeaturebaseFeedbackButton } from "@/components/featurebase-feedback-button";
 import { ProjectIndicationsDialog } from "@/components/project-indications-dialog";
-import type { ProjectIndicationKind } from "@/components/shared/project-indications-settings-section";
 import { Button } from "@/components/ui/button";
 import { ClineIcon } from "@/components/ui/cline-icon";
 import { cn } from "@/components/ui/cn";
@@ -48,11 +36,6 @@ const SIDEBAR_COLLAPSE_THRESHOLD = 120;
 const SIDEBAR_MIN_EXPANDED_WIDTH = 200;
 const SIDEBAR_MAX_EXPANDED_WIDTH = 600;
 const GITHUB_ISSUES_URL = "https://github.com/cline/kanban/issues";
-
-const PROJECT_INDICATION_ACTIONS = [
-	{ kind: "indication", label: "Indications", Icon: BookKey },
-	{ kind: "schedule", label: "Scheduled instructions", Icon: CalendarClock },
-] as const;
 
 interface TaskCountBadge {
 	id: string;
@@ -109,10 +92,7 @@ export function ProjectNavigationPanel({
 	});
 
 	const [pendingProjectRemoval, setPendingProjectRemoval] = useState<RuntimeProjectSummary | null>(null);
-	const [indicationsTarget, setIndicationsTarget] = useState<{
-		project: RuntimeProjectSummary;
-		kind: ProjectIndicationKind;
-	} | null>(null);
+	const [indicationsProject, setIndicationsProject] = useState<RuntimeProjectSummary | null>(null);
 	const isProjectRemovalPending = pendingProjectRemoval !== null && removingProjectId === pendingProjectRemoval.id;
 	const pendingProjectTaskCount = pendingProjectRemoval
 		? pendingProjectRemoval.taskCounts.backlog +
@@ -399,7 +379,7 @@ export function ProjectNavigationPanel({
 									}
 									setPendingProjectRemoval(found);
 								}}
-								onOpenIndications={(kind) => setIndicationsTarget({ project, kind })}
+								onOpenIndications={() => setIndicationsProject(project)}
 							/>
 						))}
 
@@ -497,12 +477,11 @@ export function ProjectNavigationPanel({
 					</AlertDialogAction>
 				</AlertDialogFooter>
 			</AlertDialog>
-			{indicationsTarget ? (
+			{indicationsProject ? (
 				<ProjectIndicationsDialog
-					projectId={indicationsTarget.project.id}
-					projectName={indicationsTarget.project.name}
-					kind={indicationsTarget.kind}
-					onClose={() => setIndicationsTarget(null)}
+					projectId={indicationsProject.id}
+					projectName={indicationsProject.name}
+					onClose={() => setIndicationsProject(null)}
 				/>
 			) : null}
 		</aside>
@@ -731,7 +710,7 @@ function ProjectRow({
 	removingProjectId: string | null;
 	onSelect: (id: string) => void;
 	onRemove: (id: string) => void;
-	onOpenIndications: (kind: ProjectIndicationKind) => void;
+	onOpenIndications: () => void;
 }): React.ReactElement {
 	const displayPath = formatPathForDisplay(project.path);
 	const isRemovingProject = removingProjectId === project.id;
@@ -799,23 +778,20 @@ function ProjectRow({
 						{project.name}
 					</div>
 					<div className="flex items-center shrink-0">
-						{PROJECT_INDICATION_ACTIONS.map(({ kind, label, Icon }) => (
-							<Button
-								key={kind}
-								variant="ghost"
-								size="sm"
-								icon={<Icon size={14} />}
-								className={cn("h-6! w-6! px-0!", actionButtonClassName)}
-								title={label}
-								aria-label={`${label} for ${project.name}`}
-								onClick={(event) => {
-									event.stopPropagation();
-									onOpenIndications(kind);
-								}}
-								// The row selects the project on Enter and Space, which would cancel this button's click.
-								onKeyDown={(event) => event.stopPropagation()}
-							/>
-						))}
+						<Button
+							variant="ghost"
+							size="sm"
+							icon={<BookKey size={14} />}
+							className={cn("h-6! w-6! px-0!", actionButtonClassName)}
+							title="Indications"
+							aria-label={`Indications for ${project.name}`}
+							onClick={(event) => {
+								event.stopPropagation();
+								onOpenIndications();
+							}}
+							// The row selects the project on Enter and Space, which would cancel this button's click.
+							onKeyDown={(event) => event.stopPropagation()}
+						/>
 						<Button
 							variant="ghost"
 							size="sm"

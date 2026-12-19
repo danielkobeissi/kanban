@@ -78,8 +78,8 @@ function getButtonByText(container: HTMLElement, text: string): HTMLButtonElemen
 }
 
 vi.mock("@/components/project-indications-dialog", () => ({
-	ProjectIndicationsDialog: ({ projectId, kind }: { projectId: string; kind: string }) => (
-		<div data-testid="indications-dialog">{`${projectId}:${kind}`}</div>
+	ProjectIndicationsDialog: ({ projectId }: { projectId: string }) => (
+		<div data-testid="indications-dialog">{projectId}</div>
 	),
 }));
 
@@ -242,16 +242,11 @@ describe("ProjectNavigationPanel width persistence", () => {
 		expect(localStorage.getItem(LocalStorageKey.AgentTipsDismissed)).toBeNull();
 	});
 
-	it("opens a project's indications or schedules from its card without selecting it", () => {
+	it("opens a project's indications from its card without selecting it", () => {
 		const onSelectProject = vi.fn();
 		renderPanel({ onSelectProject });
-		for (const [label, kind] of [
-			["Indications for Kanban", "indication"],
-			["Scheduled instructions for Kanban", "schedule"],
-		]) {
-			act(() => container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)?.click());
-			expect(container.querySelector('[data-testid="indications-dialog"]')?.textContent).toBe(`project-1:${kind}`);
-		}
+		act(() => container.querySelector<HTMLButtonElement>('[aria-label="Indications for Kanban"]')?.click());
+		expect(container.querySelector('[data-testid="indications-dialog"]')?.textContent).toBe("project-1");
 		expect(onSelectProject).not.toHaveBeenCalled();
 	});
 

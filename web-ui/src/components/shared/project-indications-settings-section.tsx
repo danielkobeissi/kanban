@@ -9,11 +9,8 @@ import { Spinner } from "@/components/ui/spinner";
 import { createIndicationDraft, type IndicationDraft, useProjectIndications } from "@/hooks/use-project-indications";
 import type { RuntimeIndicationRunRecord } from "@/runtime/types";
 
-export type ProjectIndicationKind = "indication" | "schedule";
-
-function createDraftOfKind(kind: ProjectIndicationKind): IndicationDraft {
-	const draft = createIndicationDraft();
-	return kind === "schedule" ? { ...draft, schedule: createDefaultSchedule("") } : draft;
+function createScheduledDraft(): IndicationDraft {
+	return { ...createIndicationDraft(), schedule: createDefaultSchedule("") };
 }
 
 const OUTCOME_LABELS: Record<RuntimeIndicationRunRecord["outcome"], string> = {
@@ -40,14 +37,14 @@ export function ProjectIndicationsSettingsSection({
 	open,
 	workspaceId,
 	disabled,
-	startWith,
+	startWithBlank = false,
 	onDirtyChange,
 }: {
 	open: boolean;
 	workspaceId: string | null;
 	disabled: boolean;
-	/** Shows a blank one of this kind once loaded, when the project has none yet. */
-	startWith?: ProjectIndicationKind;
+	/** Shows a blank indication once loaded, when the project has none yet. */
+	startWithBlank?: boolean;
 	onDirtyChange?: (dirty: boolean) => void;
 }): React.ReactElement {
 	const indications = useProjectIndications(open, workspaceId);
@@ -56,15 +53,14 @@ export function ProjectIndicationsSettingsSection({
 	const hasStartedRef = useRef(false);
 
 	useEffect(() => {
-		if (!startWith || !hasLoaded || hasStartedRef.current) {
+		if (!startWithBlank || !hasLoaded || hasStartedRef.current) {
 			return;
 		}
 		hasStartedRef.current = true;
-		const hasOne = startWith === "schedule" ? drafts.some((draft) => draft.schedule) : drafts.length > 0;
-		if (!hasOne) {
-			update([...drafts, createDraftOfKind(startWith)]);
+		if (drafts.length === 0) {
+			update([createIndicationDraft()]);
 		}
-	}, [drafts, hasLoaded, startWith, update]);
+	}, [drafts, hasLoaded, startWithBlank, update]);
 
 	useEffect(() => {
 		onDirtyChange?.(dirty);
@@ -140,7 +136,7 @@ export function ProjectIndicationsSettingsSection({
 					size="sm"
 					icon={<Plus size={14} />}
 					disabled={controlsDisabled}
-					onClick={() => update([...drafts, createDraftOfKind("indication")])}
+					onClick={() => update([...drafts, createIndicationDraft()])}
 				>
 					Add indication
 				</Button>
@@ -149,7 +145,7 @@ export function ProjectIndicationsSettingsSection({
 					size="sm"
 					icon={<CalendarClock size={14} />}
 					disabled={controlsDisabled}
-					onClick={() => update([...drafts, createDraftOfKind("schedule")])}
+					onClick={() => update([...drafts, createScheduledDraft()])}
 				>
 					Add scheduled instructions
 				</Button>

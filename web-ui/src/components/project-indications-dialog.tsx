@@ -1,26 +1,20 @@
-// Edits one project's indications and scheduled instructions, opened from its card in the sidebar.
+// Edits one project's indications, schedules included, opened from its card in the sidebar.
 // It works for any project in the list, without switching the board to it.
-import { BookKey, CalendarClock } from "lucide-react";
+import { BookKey } from "lucide-react";
 import type React from "react";
 import { useState } from "react";
 
-import {
-	type ProjectIndicationKind,
-	ProjectIndicationsSettingsSection,
-} from "@/components/shared/project-indications-settings-section";
+import { ProjectIndicationsSettingsSection } from "@/components/shared/project-indications-settings-section";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 
 export function ProjectIndicationsDialog({
 	projectId,
 	projectName,
-	kind,
 	onClose,
 }: {
 	projectId: string;
 	projectName: string;
-	/** What the user came to add. A blank one is ready when the project has none yet. */
-	kind: ProjectIndicationKind;
 	onClose: () => void;
 }): React.ReactElement {
 	const [isDirty, setIsDirty] = useState(false);
@@ -42,16 +36,13 @@ export function ProjectIndicationsDialog({
 			}}
 			contentClassName="max-w-3xl!"
 		>
-			<DialogHeader
-				title={`${kind === "schedule" ? "Scheduled instructions" : "Indications"}: ${projectName}`}
-				icon={kind === "schedule" ? <CalendarClock size={16} /> : <BookKey size={16} />}
-			/>
+			<DialogHeader title={`Indications: ${projectName}`} icon={<BookKey size={16} />} />
 			<DialogBody>
 				<ProjectIndicationsSettingsSection
 					open
 					workspaceId={projectId}
 					disabled={false}
-					startWith={kind}
+					startWithBlank
 					onDirtyChange={(dirty) => {
 						setIsDirty(dirty);
 						setIsConfirmingDiscard(false);

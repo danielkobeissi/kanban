@@ -39,16 +39,18 @@ describe("ProjectIndicationsDialog", () => {
 		vi.clearAllMocks();
 	});
 
-	const open = async (kind: "indication" | "schedule") => {
+	const open = async () => {
 		await act(async () =>
-			root.render(<ProjectIndicationsDialog projectId="p2" projectName="Shop" kind={kind} onClose={onClose} />),
+			root.render(<ProjectIndicationsDialog projectId="p2" projectName="Shop" onClose={onClose} />),
 		);
 	};
 
-	it("starts a scheduled instruction for that project and asks before losing it", async () => {
+	it("starts a blank indication for that project, which can be scheduled, and asks before losing it", async () => {
 		trpc.getIndications.mockResolvedValue({ indications: [], runs: [], keyStore: null });
-		await open("schedule");
+		await open();
 		expect(trpc.getClient).toHaveBeenCalledWith("p2");
+		expect(document.body.querySelector('[aria-label="Instructions"]')).not.toBeNull();
+		await act(async () => button("Add scheduled instructions")?.click());
 		expect(document.body.querySelector('[aria-label="Run time"]')).not.toBeNull();
 
 		await act(async () => button("Close")?.click());
@@ -59,7 +61,7 @@ describe("ProjectIndicationsDialog", () => {
 
 	it("does not allow saving over indications that could not be read", async () => {
 		trpc.getIndications.mockRejectedValue(new Error("offline"));
-		await open("indication");
+		await open();
 		expect(document.body.textContent).toContain("offline");
 		expect(button("Add indication")?.disabled).toBe(true);
 		await act(async () => button("Close")?.click());
