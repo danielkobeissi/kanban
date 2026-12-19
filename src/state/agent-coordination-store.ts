@@ -63,7 +63,7 @@ export type AgentInboxState = z.infer<typeof agentInboxStateSchema>;
 
 const EMPTY_AGENT_INBOX_STATE: AgentInboxState = { policies: {}, held: {} };
 
-async function readStateFile<T>(path: string, schema: z.ZodType<T>, fallback: T): Promise<T> {
+export async function readStateFile<T>(path: string, schema: z.ZodType<T>, fallback: T): Promise<T> {
 	let raw: string;
 	try {
 		raw = await readFile(path, "utf8");
@@ -83,7 +83,7 @@ async function readStateFile<T>(path: string, schema: z.ZodType<T>, fallback: T)
 }
 
 /** Reads, changes and writes one file under that file's own lock. */
-async function updateStateFile<T, R>(
+export async function updateStateFile<T, R>(
 	path: string,
 	schema: z.ZodType<T>,
 	fallback: T,

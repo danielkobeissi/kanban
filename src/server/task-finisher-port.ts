@@ -1,7 +1,7 @@
 // Connects the task finisher to the runtime: the same operations the board page calls, made from the
 // server, plus the card moves the page would have made.
 import type { RuntimeBoardData, RuntimeTaskSessionSummary, RuntimeWorkspaceStateResponse } from "../core/api-contract";
-import { reportsFailedChecks } from "../core/failed-checks";
+import { holdsAutoCommit } from "../core/failed-checks";
 import { moveTaskToColumn, trashTaskAndGetReadyLinkedTaskIds } from "../core/task-board-mutations";
 import { mutateWorkspaceState } from "../state/workspace-state";
 import type { RuntimeTrpcContext, RuntimeTrpcWorkspaceScope } from "../trpc/app-router";
@@ -40,8 +40,8 @@ export function selectFinisherCandidates(
 			if (!commitsItself || linkedTaskIds.has(card.id)) {
 				continue;
 			}
-			// The owner decides what happens to work whose checks failed.
-			if (column.id === "review" && reportsFailedChecks(sessions[card.id])) {
+			// The owner decides what happens to work whose agent says it is not finished.
+			if (column.id === "review" && holdsAutoCommit(sessions[card.id])) {
 				continue;
 			}
 			candidates.push({
@@ -141,18 +141,22 @@ export function createTaskFinisherPort(deps: TaskFinisherPortDependencies): Task
 			const scope = toScope(candidate.workspace);
 			const { taskId } = candidate;
 			if (await deps.usesClineChat(candidate.workspace)) {
-				return (await runtimeApi.sendTaskChatMessage(scope, { taskId, text: prompt, mode: "act" })).ok;
+				return (await runtimeApi.sendTaskChatMessage(scope, { taskId, text: prompt, mode: "act", automated: true }))
+					.ok;
 			}
 			const pasted = await runtimeApi.sendTaskSessionInput(scope, {
 				taskId,
 				text: `\u001b[200~${prompt}\u001b[201~`,
 				appendNewline: false,
+				automated: true,
 			});
 			if (!pasted.ok) {
 				return false;
 			}
 			await new Promise<void>((resolve) => setTimeout(resolve, PASTE_SUBMIT_DELAY_MS));
-			return (await runtimeApi.sendTaskSessionInput(scope, { taskId, text: "\r", appendNewline: false })).ok;
+			return (
+				await runtimeApi.sendTaskSessionInput(scope, { taskId, text: "\r", appendNewline: false, automated: true })
+			).ok;
 		},
 		commit: async (candidate) => {
 			const { workspaceApi } = await deps.createApis();

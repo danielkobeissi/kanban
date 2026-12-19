@@ -16,6 +16,7 @@ import {
 	Circle,
 	CircleDot,
 	ExternalLink,
+	FastForward,
 	FolderOpen,
 	GitCommit,
 	Palette,
@@ -29,6 +30,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AccountOrganizationSection } from "@/components/shared/account-organization-section";
 import { ClineSetupSection } from "@/components/shared/cline-setup-section";
+import { OrchestratorSettingsSection } from "@/components/shared/orchestrator-settings-section";
 import {
 	getRuntimeShortcutIconComponent,
 	getRuntimeShortcutPickerOption,
@@ -108,6 +110,7 @@ type SettingsNavId =
 	| "git-prompts"
 	| "notifications"
 	| "appearance"
+	| "orchestrator"
 	| "project"
 	| "project-rules";
 
@@ -121,6 +124,7 @@ const SETTINGS_NAV_ITEMS: ReadonlyArray<{
 	{ id: "cline", label: "Cline", icon: <Bot size={16} />, clineOnly: true },
 	{ id: "workflow-agents", label: "Planner & Reviewer", icon: <Workflow size={16} /> },
 	{ id: "task-state-hooks", label: "Task state hooks", icon: <Zap size={16} /> },
+	{ id: "orchestrator", label: "Keep tasks moving", icon: <FastForward size={16} /> },
 	{ id: "git-prompts", label: "Git Prompts", icon: <GitCommit size={16} /> },
 	{ id: "notifications", label: "Notifications", icon: <Bell size={16} /> },
 	{ id: "appearance", label: "Appearance", icon: <Palette size={16} /> },
@@ -952,6 +956,16 @@ export function RuntimeSettingsDialog({
 							onChange={(stateHooks) => setWorkflowAgents({ ...workflowAgents, stateHooks })}
 						/>
 					) : null}
+
+					{/* ---- Keep tasks moving ---- */}
+					<div data-settings-section="orchestrator" />
+					<div className="sticky top-0 -mx-5 px-5 pt-4 pb-2 bg-surface-1 z-10">
+						<h2 className="flex items-center gap-2 text-base font-semibold text-text-primary m-0">
+							<FastForward size={16} className="text-text-secondary" />
+							Keep tasks moving
+						</h2>
+					</div>
+					{open ? <OrchestratorSettingsSection workspaceId={workspaceId} /> : null}
 
 					{/* ---- Git Prompts ---- */}
 					<div data-settings-section="git-prompts" />

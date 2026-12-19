@@ -2,7 +2,7 @@
 // the project's Kanban Agent (the sidebar chat). Works for both the Cline chat and CLI terminals.
 import type { ClineTaskSessionService } from "../cline-sdk/cline-task-session-service";
 import type { RuntimeTaskSessionSummary } from "../core/api-contract";
-import { isHomeAgentSessionIdForWorkspace } from "../core/home-agent-session";
+import { parseHomeAgentSessionId } from "../core/home-agent-session";
 import type { TerminalSessionManager } from "../terminal/session-manager";
 import type { DeliverInstruction, TaskStateHookScope } from "./task-state-hooks";
 
@@ -43,10 +43,13 @@ export function createAgentInstructionDelivery(deps: AgentInstructionDeliveryDep
 		]);
 		const clineSummaries = clineService.listSummaries();
 		const terminalSummaries = terminalManager.listSummaries().filter((summary) => summary.pid !== null);
-		const isTarget = (summary: RuntimeTaskSessionSummary) =>
-			input.target === "task_agent"
-				? summary.taskId === input.taskId
-				: isHomeAgentSessionIdForWorkspace(summary.taskId, scope.workspaceId);
+		const isTarget = (summary: RuntimeTaskSessionSummary) => {
+			if (input.target === "task_agent") {
+				return summary.taskId === input.taskId;
+			}
+			const home = parseHomeAgentSessionId(summary.taskId);
+			return home?.workspaceId === scope.workspaceId && (input.chatId === undefined || home.chatId === input.chatId);
+		};
 		const session = [...clineSummaries, ...terminalSummaries]
 			.filter((summary) => isTarget(summary) && canTakeInstruction(summary))
 			.sort((left, right) => right.updatedAt - left.updatedAt)[0];

@@ -79,6 +79,22 @@ describe("createAgentInstructionDelivery", () => {
 		).toBe(false);
 	});
 
+	it("only reaches the named Kanban Agent chat, never another one", async () => {
+		const other = summary({ taskId: "__home_agent__:workspace-1:chat-b:claude" });
+		const own = summary({ taskId: "__home_agent__:workspace-1:chat-a:claude" });
+		const input = { target: "kanban_agent" as const, taskId: "t1", text: "go" };
+
+		const closed = createDelivery([other]);
+		expect(await closed.deliver(scope, { ...input, chatId: "chat-a" })).toMatchObject({ code: "not_running" });
+		expect(await closed.deliver(scope, { ...input, chatId: null })).toMatchObject({ code: "not_running" });
+		expect(closed.writes).toEqual([]);
+
+		const open = createDelivery([other, own]);
+		expect((await open.deliver(scope, { ...input, chatId: "chat-a" })).delivered).toBe(true);
+		expect(open.terminalManager.writeInput).toHaveBeenCalledWith(own.taskId, expect.anything());
+		expect(open.terminalManager.writeInput).not.toHaveBeenCalledWith(other.taskId, expect.anything());
+	});
+
 	it("finds this project's Kanban Agent, and reports when it is not running", async () => {
 		const home = summary({ taskId: "__home_agent__:workspace-1:claude" });
 		const running = createDelivery([summary({}), home]);

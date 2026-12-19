@@ -303,6 +303,56 @@ export const runtimeTaskSessionSummarySchema = z.object({
 });
 export type RuntimeTaskSessionSummary = z.infer<typeof runtimeTaskSessionSummarySchema>;
 
+/** Why a started card is not moving. */
+export const runtimeTaskBlockReasonSchema = z.enum([
+	"approval",
+	"credit_limit",
+	"needs_user",
+	"no_agent",
+	"silent",
+	"error",
+	"checks_failed",
+	"gave_up",
+	"not_landed",
+]);
+export type RuntimeTaskBlockReason = z.infer<typeof runtimeTaskBlockReasonSchema>;
+
+export const runtimeOrchestratorActionKindSchema = z.enum(["push", "restart", "kanban_agent"]);
+export type RuntimeOrchestratorActionKind = z.infer<typeof runtimeOrchestratorActionKindSchema>;
+
+export const runtimeOrchestratorActionSchema = z.object({
+	kind: runtimeOrchestratorActionKindSchema,
+	at: z.number(),
+	/** Null while the action is still being carried out. */
+	ok: z.boolean().nullable(),
+	error: z.string().optional(),
+});
+export type RuntimeOrchestratorAction = z.infer<typeof runtimeOrchestratorActionSchema>;
+
+/** What the orchestrator knows and has done about one card. */
+export const runtimeOrchestratorTaskSchema = z.object({
+	/** "waiting" gives the agent or the page time first; "needs_user" means it has stopped trying. */
+	status: z.enum(["clear", "waiting", "acting", "needs_user"]),
+	reason: runtimeTaskBlockReasonSchema.nullable(),
+	description: z.string().nullable(),
+	since: z.number(),
+	actions: z.array(runtimeOrchestratorActionSchema),
+});
+export type RuntimeOrchestratorTask = z.infer<typeof runtimeOrchestratorTaskSchema>;
+
+export const runtimeOrchestratorStateSchema = z.object({
+	enabled: z.boolean(),
+	tasks: z.record(z.string(), runtimeOrchestratorTaskSchema),
+});
+export type RuntimeOrchestratorState = z.infer<typeof runtimeOrchestratorStateSchema>;
+
+export const runtimeOrchestratorConfigureRequestSchema = z.object({
+	enabled: z.boolean().optional(),
+	/** Gives this card its automatic attempts back. */
+	retryTaskId: z.string().optional(),
+});
+export type RuntimeOrchestratorConfigureRequest = z.infer<typeof runtimeOrchestratorConfigureRequestSchema>;
+
 export const runtimeWorkspaceStateResponseSchema = z.object({
 	repoPath: z.string(),
 	statePath: z.string(),
@@ -310,6 +360,8 @@ export const runtimeWorkspaceStateResponseSchema = z.object({
 	board: runtimeBoardDataSchema,
 	sessions: z.record(z.string(), runtimeTaskSessionSummarySchema),
 	revision: z.number(),
+	/** Left out while the project's orchestrator is turned off. */
+	orchestrator: runtimeOrchestratorStateSchema.optional(),
 });
 export type RuntimeWorkspaceStateResponse = z.infer<typeof runtimeWorkspaceStateResponseSchema>;
 
@@ -1112,6 +1164,8 @@ export const runtimeTaskSessionStartRequestSchema = z.object({
 	rows: z.number().int().positive().optional(),
 	agentId: runtimeAgentIdSchema.optional(),
 	clineSettings: runtimeTaskClineSettingsSchema.optional(),
+	/** Sent by Kanban's own automation, not the user, so it does not count as the user stepping in. */
+	automated: z.boolean().optional(),
 });
 export type RuntimeTaskSessionStartRequest = z.infer<typeof runtimeTaskSessionStartRequestSchema>;
 
@@ -1204,6 +1258,8 @@ export const runtimeTaskSessionInputRequestSchema = z.object({
 	taskId: z.string(),
 	text: z.string(),
 	appendNewline: z.boolean().optional(),
+	/** Sent by Kanban's own automation, not the user, so it does not count as the user stepping in. */
+	automated: z.boolean().optional(),
 });
 export type RuntimeTaskSessionInputRequest = z.infer<typeof runtimeTaskSessionInputRequestSchema>;
 
@@ -1314,6 +1370,8 @@ export const runtimeTaskChatSendRequestSchema = z.object({
 	text: z.string(),
 	images: z.array(runtimeTaskImageSchema).optional(),
 	mode: runtimeTaskSessionModeSchema.optional(),
+	/** Sent by Kanban's own automation, not the user, so it does not count as the user stepping in. */
+	automated: z.boolean().optional(),
 });
 export type RuntimeTaskChatSendRequest = z.infer<typeof runtimeTaskChatSendRequestSchema>;
 

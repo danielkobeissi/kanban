@@ -13,6 +13,7 @@ import {
 	resolveClineModelDisplayName,
 } from "@/components/detail-panels/cline-model-picker-options";
 import { useStaleTaskRestart } from "@/components/stale-task-restart-context";
+import { TaskOrchestratorStatus } from "@/components/task-orchestrator-status";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { Spinner } from "@/components/ui/spinner";
@@ -833,6 +834,9 @@ export function BoardCard({
 										Open PR
 									</Button>
 								</div>
+							) : null}
+							{columnId === "in_progress" || columnId === "review" ? (
+								<TaskOrchestratorStatus taskId={card.id} />
 							) : null}
 							{staleTaskRestart && (staleReason || isRestartingStaleTask) ? (
 								<div className="mt-1.5 flex flex-col gap-1">

@@ -60,6 +60,8 @@ import type { TerminalSessionManager } from "../terminal/session-manager";
 import type { AgentInbox } from "../workflow/agent-inbox";
 import { DEFAULT_TASK_ACTIVITY_LIMIT, formatChatActivityLines } from "../workflow/task-activity";
 import { appendTaskHandoffSections } from "../workflow/task-handoff-kickoff";
+import type { TaskOrchestrator } from "../workflow/task-orchestrator";
+import { ORCHESTRATOR_KICKOFF_SECTION } from "../workflow/task-orchestrator-messages";
 import type { TaskStateHookService } from "../workflow/task-state-hooks";
 import { buildPlanningSessionSummary, planTask, reviewTask } from "../workflow/task-workflow-service";
 import { buildExecutorPromptWithRules } from "../workflow/workflow-prompts";
@@ -88,6 +90,8 @@ export interface CreateRuntimeApiDependencies {
 	taskStateHooks?: TaskStateHookService;
 	/** Delivers messages between the project's agents; left out, agents cannot message each other. */
 	agentInbox?: AgentInbox;
+	/** Keeps blocked tasks moving; left out, nothing does. */
+	orchestrator?: TaskOrchestrator;
 	/** Shows a task's status while its planner runs (a summary), and clears it (null) afterwards. */
 	setTaskPlanningSummary?: (
 		scope: RuntimeTrpcWorkspaceScope,
@@ -120,6 +124,23 @@ async function resolveExistingTaskCwdOrEnsure(options: {
 }
 
 export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrpcContext["runtimeApi"] {
+	const noteTaskStopped = async (scope: RuntimeTrpcWorkspaceScope, taskId: string): Promise<void> => {
+		if (!isHomeAgentSessionId(taskId)) {
+			await deps.orchestrator?.noteTaskEvent(scope, taskId, "stopped_by_user");
+		}
+	};
+	const noteTaskResumed = async (
+		scope: RuntimeTrpcWorkspaceScope,
+		request: { taskId: string; automated?: boolean },
+	): Promise<void> => {
+		if (!isHomeAgentSessionId(request.taskId)) {
+			await deps.orchestrator?.noteTaskEvent(
+				scope,
+				request.taskId,
+				request.automated ? "resumed_by_automation" : "resumed_by_user",
+			);
+		}
+	};
 	const clineProviderService = createClineProviderService({
 		isClinePassRoutingEnabled: readClinePassForOpenWeightModelsEnabled,
 	});
@@ -210,6 +231,7 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 							taskId: body.taskId,
 							baseRef: body.baseRef,
 						});
+				await noteTaskResumed(workspaceScope, body);
 				const shouldCaptureTurnCheckpoint = !body.resumeFromTrash && !isHomeAgentSessionId(body.taskId);
 				const isRestart = body.restart === true && !body.resumeFromTrash && !isHomeAgentSessionId(body.taskId);
 				const basePrompt = isRestart ? buildTaskRestartPrompt(body.prompt) : body.prompt;
@@ -295,6 +317,17 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 					if (instructions && executorPrompt.trim()) {
 						executorPrompt = `${executorPrompt.trimEnd()}\n\n---\nInstructions from the project's task state hooks:\n\n${instructions}`;
 					}
+				}
+
+				if (
+					deps.orchestrator &&
+					!body.resumeFromTrash &&
+					!body.startInPlanMode &&
+					!isHomeAgentSessionId(body.taskId) &&
+					executorPrompt.trim() &&
+					(await deps.orchestrator.isEnabled(workspaceScope))
+				) {
+					executorPrompt = `${executorPrompt.trimEnd()}\n\n${ORCHESTRATOR_KICKOFF_SECTION}`;
 				}
 
 				// Per-task config source-of-truth precedence:
@@ -474,6 +507,7 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 		stopTaskSession: async (workspaceScope, input) => {
 			try {
 				const body = parseTaskSessionStopRequest(input);
+				await noteTaskStopped(workspaceScope, body.taskId);
 				const clineTaskSessionService = await deps.getScopedClineTaskSessionService(workspaceScope);
 				const clineSummary = await clineTaskSessionService.stopTaskSession(body.taskId);
 				if (clineSummary) {
@@ -500,6 +534,7 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 		sendTaskSessionInput: async (workspaceScope, input) => {
 			try {
 				const body = parseTaskSessionInputRequest(input);
+				await noteTaskResumed(workspaceScope, body);
 				const payloadText = body.appendNewline ? `${body.text}\n` : body.text;
 				const clineTaskSessionService = await deps.getScopedClineTaskSessionService(workspaceScope);
 				const clineSummary = await clineTaskSessionService.sendTaskSessionInput(body.taskId, payloadText);
@@ -531,6 +566,10 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 				};
 			}
 		},
+		getOrchestratorState: async (workspaceScope) =>
+			(await deps.orchestrator?.getState(workspaceScope)) ?? { enabled: false, tasks: {} },
+		configureOrchestrator: async (workspaceScope, input) =>
+			(await deps.orchestrator?.configure(workspaceScope, input)) ?? { enabled: false, tasks: {} },
 		getTaskActivity: async (workspaceScope, input) => {
 			const limit = input.limit ?? DEFAULT_TASK_ACTIVITY_LIMIT;
 			try {
@@ -682,6 +721,7 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 		abortTaskChatTurn: async (workspaceScope, input) => {
 			try {
 				const body = parseTaskChatAbortRequest(input);
+				await noteTaskStopped(workspaceScope, body.taskId);
 				const clineTaskSessionService = await deps.getScopedClineTaskSessionService(workspaceScope);
 				const summary = await clineTaskSessionService.abortTaskSession(body.taskId);
 				if (!summary) {
@@ -707,6 +747,7 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 		cancelTaskChatTurn: async (workspaceScope, input) => {
 			try {
 				const body = parseTaskChatCancelRequest(input);
+				await noteTaskStopped(workspaceScope, body.taskId);
 				const clineTaskSessionService = await deps.getScopedClineTaskSessionService(workspaceScope);
 				const summary = await clineTaskSessionService.cancelTaskTurn(body.taskId);
 				if (!summary) {
@@ -811,6 +852,7 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 		sendTaskChatMessage: async (workspaceScope, input) => {
 			try {
 				const body = parseTaskChatSendRequest(input);
+				await noteTaskResumed(workspaceScope, body);
 				const clineTaskSessionService = await deps.getScopedClineTaskSessionService(workspaceScope);
 				if (isClineClearSlashCommand(body.text)) {
 					if (isHomeAgentSessionId(body.taskId)) {

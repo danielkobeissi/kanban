@@ -1,5 +1,5 @@
 import type { DropResult } from "@hello-pangea/dnd";
-import { reportsFailedChecks } from "@runtime-failed-checks";
+import { holdsAutoCommit } from "@runtime-failed-checks";
 import pLimit from "p-limit";
 import type { Dispatch, SetStateAction } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -616,7 +616,7 @@ export function useBoardInteractions({
 		requestMoveTaskToTrash: requestMoveTaskToTrashWithAnimation,
 		checkTaskCommitLanded,
 		isAutomationLeader,
-		isAutoCommitHeld: (taskId) => reportsFailedChecks(sessions[taskId]),
+		isAutoCommitHeld: (taskId) => holdsAutoCommit(sessions[taskId]),
 		resetKey: currentProjectId,
 	});
 

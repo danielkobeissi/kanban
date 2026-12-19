@@ -112,6 +112,11 @@ export interface DeliverInstructionInput {
 	target: RuntimeTaskStateHookTarget;
 	taskId: string;
 	text: string;
+	/**
+	 * For the Kanban Agent: the only chat that may get the text (null is the shared session). Without
+	 * it, the chat that was used last gets it.
+	 */
+	chatId?: string | null;
 }
 
 /** Why an instruction was not delivered: the agent is not running, is asking for approval, or refused it. */

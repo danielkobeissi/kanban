@@ -226,7 +226,10 @@ describe("useGitActions", () => {
 			await Promise.resolve();
 		});
 
-		expect(sendTaskChatMessage).toHaveBeenCalledWith("task-1", expect.any(String), { mode: "act" });
+		expect(sendTaskChatMessage).toHaveBeenCalledWith("task-1", expect.any(String), {
+			mode: "act",
+			automated: true,
+		});
 		expect(sendTaskSessionInput).not.toHaveBeenCalled();
 		expect(showAppToastMock).not.toHaveBeenCalled();
 	});

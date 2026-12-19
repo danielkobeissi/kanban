@@ -32,6 +32,7 @@ import {
 	readTaskHandoffState,
 	saveTaskHandoffNote,
 } from "../state/agent-coordination-store";
+import { readOrchestratorStore, toRuntimeOrchestratorState } from "../state/orchestrator-store";
 import {
 	getWorkspaceDirectoryPath,
 	listWorkspaceIndexEntries,
@@ -739,6 +740,7 @@ async function restartTask(input: { cwd: string; taskId: string; projectPath?: s
 		throw new Error(ensured.error ?? "Could not ensure task worktree.");
 	}
 	const started = await runtimeClient.runtime.startTaskSession.mutate({
+		automated: true,
 		taskId: task.id,
 		prompt: task.prompt,
 		taskTitle: task.title,
@@ -804,6 +806,7 @@ async function startTask(input: { cwd: string; taskId: string; projectPath?: str
 		}
 
 		const started = await runtimeClient.runtime.startTaskSession.mutate({
+			automated: true,
 			taskId: task.id,
 			prompt: task.prompt,
 			taskTitle: task.title,
@@ -1260,7 +1263,12 @@ async function showTask(input: {
 	const activity = await runtimeClient.runtime.getTaskActivity.query({ taskId: input.taskId, limit: input.lines });
 	const summary = activity.summary ?? state.sessions[input.taskId] ?? null;
 	const directory = getWorkspaceDirectoryPath(workspace.workspaceId);
-	const [handoffs, inbox] = await Promise.all([readTaskHandoffState(directory), readAgentInboxState(directory)]);
+	const [handoffs, inbox, orchestratorStore] = await Promise.all([
+		readTaskHandoffState(directory),
+		readAgentInboxState(directory),
+		readOrchestratorStore(directory),
+	]);
+	const orchestrator = toRuntimeOrchestratorState(orchestratorStore);
 	const hookActivity = summary?.latestHookActivity ?? null;
 	return {
 		ok: true,
@@ -1292,6 +1300,7 @@ async function showTask(input: {
 				text: handoff.text,
 			})),
 		},
+		orchestrator: orchestrator.enabled ? (orchestrator.tasks[input.taskId] ?? { status: "clear" }) : null,
 		inbox: {
 			policy: getAgentInboxPolicy(inbox, input.taskId),
 			held: inbox.held[input.taskId]?.length ?? 0,

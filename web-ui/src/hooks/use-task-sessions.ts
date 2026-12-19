@@ -65,7 +65,7 @@ export interface UseTaskSessionsResult {
 	sendTaskChatMessage: (
 		taskId: string,
 		text: string,
-		options?: { mode?: RuntimeTaskSessionMode },
+		options?: { mode?: RuntimeTaskSessionMode; automated?: boolean },
 	) => Promise<ClineChatActionResult>;
 	abortTaskChatTurn: (taskId: string) => Promise<ClineChatActionResult>;
 	cancelTaskChatTurn: (taskId: string) => Promise<ClineChatActionResult>;
@@ -240,6 +240,7 @@ export function useTaskSessions({
 					taskId,
 					text,
 					appendNewline,
+					...(options?.automated ? { automated: true } : {}),
 				});
 				if (!payload.ok) {
 					const errorMessage = payload.error || "Task session input failed.";

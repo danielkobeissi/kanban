@@ -64,6 +64,8 @@ import type {
 	RuntimeKanbanChatsResponse,
 	RuntimeOpenFileRequest,
 	RuntimeOpenFileResponse,
+	RuntimeOrchestratorConfigureRequest,
+	RuntimeOrchestratorState,
 	RuntimeProjectAddRequest,
 	RuntimeProjectAddResponse,
 	RuntimeProjectDirectoryPickerResponse,
@@ -174,6 +176,8 @@ import {
 	runtimeKanbanChatsResponseSchema,
 	runtimeOpenFileRequestSchema,
 	runtimeOpenFileResponseSchema,
+	runtimeOrchestratorConfigureRequestSchema,
+	runtimeOrchestratorStateSchema,
 	runtimeProjectAddRequestSchema,
 	runtimeProjectAddResponseSchema,
 	runtimeProjectDirectoryPickerResponseSchema,
@@ -280,6 +284,11 @@ export interface RuntimeTrpcContext {
 			scope: RuntimeTrpcWorkspaceScope,
 			input: RuntimeAgentMessageSendRequest,
 		) => Promise<RuntimeAgentMessageSendResponse>;
+		getOrchestratorState: (scope: RuntimeTrpcWorkspaceScope) => Promise<RuntimeOrchestratorState>;
+		configureOrchestrator: (
+			scope: RuntimeTrpcWorkspaceScope,
+			input: RuntimeOrchestratorConfigureRequest,
+		) => Promise<RuntimeOrchestratorState>;
 		configureAgentInbox: (
 			scope: RuntimeTrpcWorkspaceScope,
 			input: RuntimeAgentInboxConfigureRequest,
@@ -575,6 +584,15 @@ export const runtimeAppRouter = t.router({
 			.output(runtimeAgentMessageSendResponseSchema)
 			.mutation(async ({ ctx, input }) => {
 				return await ctx.runtimeApi.sendAgentMessage(ctx.workspaceScope, input);
+			}),
+		getOrchestratorState: workspaceProcedure.output(runtimeOrchestratorStateSchema).query(async ({ ctx }) => {
+			return await ctx.runtimeApi.getOrchestratorState(ctx.workspaceScope);
+		}),
+		configureOrchestrator: workspaceProcedure
+			.input(runtimeOrchestratorConfigureRequestSchema)
+			.output(runtimeOrchestratorStateSchema)
+			.mutation(async ({ ctx, input }) => {
+				return await ctx.runtimeApi.configureOrchestrator(ctx.workspaceScope, input);
 			}),
 		configureAgentInbox: workspaceProcedure
 			.input(runtimeAgentInboxConfigureRequestSchema)

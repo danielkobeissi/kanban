@@ -14,7 +14,7 @@ export interface TaskAgentPromptTransport {
 	sendTaskChatMessage: (
 		taskId: string,
 		text: string,
-		options?: { mode?: "plan" | "act" },
+		options?: { mode?: "plan" | "act"; automated?: boolean },
 	) => Promise<{ ok: boolean; message?: string }>;
 }
 
@@ -28,7 +28,7 @@ export async function sendTaskAgentPrompt(
 	input: { taskId: string; prompt: string; useClineChat: boolean },
 ): Promise<SendTaskAgentPromptResult> {
 	if (input.useClineChat) {
-		const sent = await transport.sendTaskChatMessage(input.taskId, input.prompt, { mode: "act" });
+		const sent = await transport.sendTaskChatMessage(input.taskId, input.prompt, { mode: "act", automated: true });
 		return sent.ok
 			? { ok: true }
 			: { ok: false, message: sent.message ?? "Could not send instructions to the task chat session." };
@@ -36,6 +36,7 @@ export async function sendTaskAgentPrompt(
 	const typed = await transport.sendTaskSessionInput(input.taskId, input.prompt, {
 		appendNewline: false,
 		mode: "paste",
+		automated: true,
 	});
 	if (!typed.ok) {
 		return { ok: false, message: typed.message ?? "Could not send instructions to the task session." };
@@ -43,7 +44,10 @@ export async function sendTaskAgentPrompt(
 	await new Promise<void>((resolve) => {
 		window.setTimeout(resolve, PTY_SUBMIT_DELAY_MS);
 	});
-	const submitted = await transport.sendTaskSessionInput(input.taskId, "\r", { appendNewline: false });
+	const submitted = await transport.sendTaskSessionInput(input.taskId, "\r", {
+		appendNewline: false,
+		automated: true,
+	});
 	return submitted.ok
 		? { ok: true }
 		: { ok: false, message: submitted.message ?? "Could not submit instructions to the task session." };

@@ -20,6 +20,8 @@ export interface ClineChatActionResult {
 export interface SendClineChatMessageOptions {
 	mode?: RuntimeTaskSessionMode;
 	images?: RuntimeTaskImage[];
+	/** Sent by the page itself, not typed by the user. */
+	automated?: boolean;
 }
 
 interface UseClineChatRuntimeActionsInput {
@@ -57,6 +59,7 @@ export function useClineChatRuntimeActions({
 					text,
 					...(options?.images && options.images.length > 0 ? { images: options.images } : {}),
 					...(options?.mode ? { mode: options.mode } : {}),
+					...(options?.automated ? { automated: true } : {}),
 				});
 				if (!payload.ok) {
 					return { ok: false, message: payload.error ?? "Task chat message failed." };

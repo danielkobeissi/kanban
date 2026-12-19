@@ -48,12 +48,14 @@ import { createWorkspaceApi } from "../trpc/workspace-api";
 import { createAgentInbox } from "../workflow/agent-inbox";
 import { createAgentInstructionDelivery } from "../workflow/agent-instruction-delivery";
 import { createTaskFinisher } from "../workflow/server-task-finisher";
+import { createTaskOrchestrator } from "../workflow/task-orchestrator";
 import { createTaskStateHookService } from "../workflow/task-state-hooks";
 import { resolveTaskCwd } from "../workspace/task-worktree";
 import { getWebUiDir, normalizeRequestPath, readAsset } from "./assets";
 import { handleHttpRequest, handleSocketUpgrade } from "./middleware";
 import type { RuntimeStateHub } from "./runtime-state-hub";
 import { createTaskFinisherPort } from "./task-finisher-port";
+import { createTaskOrchestratorPort } from "./task-orchestrator-port";
 import type { WorkspaceRegistry } from "./workspace-registry";
 
 interface DisposeTrackedWorkspaceResult {
@@ -109,6 +111,7 @@ function readWorkspaceIdFromRequest(request: IncomingMessage, requestUrl: URL): 
 
 const TASK_FINISHER_INTERVAL_MS = 5_000;
 const AGENT_INBOX_FLUSH_INTERVAL_MS = 10_000;
+const ORCHESTRATOR_INTERVAL_MS = 30_000;
 
 export async function createRuntimeServer(deps: CreateRuntimeServerDependencies): Promise<RuntimeServer> {
 	const webUiDir = getWebUiDir();
@@ -201,6 +204,26 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				ensure: false,
 			}),
 	});
+	// One instance for the whole runtime: it watches every project that has it turned on.
+	const orchestrator = createTaskOrchestrator(
+		createTaskOrchestratorPort({
+			listWorkspaces: () =>
+				deps.workspaceRegistry
+					.listManagedWorkspaces()
+					.flatMap(({ workspaceId, workspacePath }) => (workspacePath ? [{ workspaceId, workspacePath }] : [])),
+			getWorkspaceDirectoryPath,
+			buildWorkspaceStateSnapshot: deps.workspaceRegistry.buildWorkspaceStateSnapshot,
+			listAgentSummaries: (scope) =>
+				clineTaskSessionServiceByWorkspaceId.get(scope.workspaceId)?.listSummaries() ?? [],
+			getSelectedAgentId: async (scope) =>
+				(await deps.workspaceRegistry.loadScopedRuntimeConfig(scope)).selectedAgentId,
+			deliverInstruction,
+			createApis: async () => await createTrpcContext({ url: "/", headers: {} } as IncomingMessage),
+			notifyChanged: (scope) =>
+				void deps.runtimeStateHub.broadcastRuntimeWorkspaceStateUpdated(scope.workspaceId, scope.workspacePath),
+			log: (message) => process.stderr.write(`[orchestrator] ${message}\n`),
+		}),
+	);
 	const prepareForStateReset = async (): Promise<void> => {
 		const workspaceIds = new Set<string>();
 		for (const { workspaceId } of deps.workspaceRegistry.listManagedWorkspaces()) {
@@ -245,6 +268,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				runUpdateNow: deps.runUpdateNow,
 				taskStateHooks,
 				agentInbox,
+				orchestrator,
 				setTaskPlanningSummary: (scope, taskId, summary, options) => {
 					deps.workspaceRegistry.setTaskPlanningSummary(scope.workspaceId, taskId, summary);
 					if (summary) {
@@ -587,6 +611,21 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 	}, AGENT_INBOX_FLUSH_INTERVAL_MS);
 	agentInboxTimer.unref();
 
+	let isOrchestratorTicking = false;
+	const orchestratorTimer = setInterval(() => {
+		if (isOrchestratorTicking) {
+			return;
+		}
+		isOrchestratorTicking = true;
+		void orchestrator
+			.tick()
+			.catch((error: unknown) => process.stderr.write(`[orchestrator] ${String(error)}\n`))
+			.finally(() => {
+				isOrchestratorTicking = false;
+			});
+	}, ORCHESTRATOR_INTERVAL_MS);
+	orchestratorTimer.unref();
+
 	const activeWorkspaceId = deps.workspaceRegistry.getActiveWorkspaceId();
 	const url = activeWorkspaceId
 		? buildKanbanRuntimeUrl(`/${encodeURIComponent(activeWorkspaceId)}`)
@@ -597,6 +636,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		close: async () => {
 			clearInterval(taskFinisherTimer);
 			clearInterval(agentInboxTimer);
+			clearInterval(orchestratorTimer);
 			await Promise.all(
 				Array.from(clineTaskSessionServiceByWorkspaceId.values()).map(async (service) => {
 					await service.dispose();

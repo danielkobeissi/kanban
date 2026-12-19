@@ -7,7 +7,9 @@ import type {
 	RuntimeTaskSessionSummary,
 	RuntimeWorkspaceStateResponse,
 } from "../core/api-contract";
+import { readOrchestratorStore, toRuntimeOrchestratorState } from "../state/orchestrator-store";
 import {
+	getWorkspaceDirectoryPath,
 	listWorkspaceIndexEntries,
 	loadWorkspaceBoardById,
 	loadWorkspaceContext,
@@ -327,6 +329,10 @@ export async function createWorkspaceRegistry(deps: CreateWorkspaceRegistryDepen
 		}
 		for (const summary of planningSummariesByWorkspaceId.get(workspaceId)?.values() ?? []) {
 			response.sessions[summary.taskId] = summary;
+		}
+		const orchestrator = await readOrchestratorStore(getWorkspaceDirectoryPath(workspaceId));
+		if (orchestrator.enabled) {
+			response.orchestrator = toRuntimeOrchestratorState(orchestrator);
 		}
 		return response;
 	};

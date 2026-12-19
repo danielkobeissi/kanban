@@ -71,6 +71,8 @@ interface UseStaleTaskMonitorInput extends TaskAgentPromptTransport {
 	startTaskSession: (task: BoardCard, options?: { restart?: boolean }) => Promise<{ ok: boolean; message?: string }>;
 	/** False when another open window is the one that notifies the Kanban Agent. */
 	isAutomationLeader?: boolean;
+	/** The server's orchestrator looks after blocked tasks, so the Kanban Agent is not told twice. */
+	isOrchestratorEnabled?: boolean;
 }
 
 export interface UseStaleTaskMonitorResult {
@@ -88,6 +90,7 @@ export function useStaleTaskMonitor({
 	sendTaskSessionInput,
 	sendTaskChatMessage,
 	isAutomationLeader = true,
+	isOrchestratorEnabled = false,
 }: UseStaleTaskMonitorInput): UseStaleTaskMonitorResult {
 	const [now, setNow] = useState(() => Date.now());
 	const [restartingTaskIds, setRestartingTaskIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -125,7 +128,7 @@ export function useStaleTaskMonitor({
 	}, [inProgressCards, now, restartingTaskIds, sessions]);
 
 	useEffect(() => {
-		if (!currentProjectId || !isAutomationLeader) {
+		if (!currentProjectId || !isAutomationLeader || isOrchestratorEnabled) {
 			return;
 		}
 		const notices: StaleTaskNotice[] = [];
@@ -173,6 +176,7 @@ export function useStaleTaskMonitor({
 		currentProjectId,
 		inProgressCards,
 		isAutomationLeader,
+		isOrchestratorEnabled,
 		selectedAgentId,
 		sendTaskChatMessage,
 		sendTaskSessionInput,
