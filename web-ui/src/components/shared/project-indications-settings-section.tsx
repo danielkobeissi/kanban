@@ -1,12 +1,20 @@
-import { Plus, Save } from "lucide-react";
+import { CalendarClock, Plus, Save } from "lucide-react";
 import type React from "react";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 
 import { IndicationEditor } from "@/components/shared/indication-editor";
+import { createDefaultSchedule } from "@/components/shared/indication-schedule-editor";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { createIndicationDraft, useProjectIndications } from "@/hooks/use-project-indications";
+import { createIndicationDraft, type IndicationDraft, useProjectIndications } from "@/hooks/use-project-indications";
 import type { RuntimeIndicationRunRecord } from "@/runtime/types";
+
+export type ProjectIndicationKind = "indication" | "schedule";
+
+function createDraftOfKind(kind: ProjectIndicationKind): IndicationDraft {
+	const draft = createIndicationDraft();
+	return kind === "schedule" ? { ...draft, schedule: createDefaultSchedule("") } : draft;
+}
 
 const OUTCOME_LABELS: Record<RuntimeIndicationRunRecord["outcome"], string> = {
 	started: "Started",
@@ -32,13 +40,37 @@ export function ProjectIndicationsSettingsSection({
 	open,
 	workspaceId,
 	disabled,
+	startWith,
+	onDirtyChange,
 }: {
 	open: boolean;
 	workspaceId: string | null;
 	disabled: boolean;
+	/** Shows a blank one of this kind once loaded, when the project has none yet. */
+	startWith?: ProjectIndicationKind;
+	onDirtyChange?: (dirty: boolean) => void;
 }): React.ReactElement {
 	const indications = useProjectIndications(open, workspaceId);
-	const controlsDisabled = disabled || !workspaceId || indications.isLoading || indications.isSaving;
+	const { drafts, dirty, hasLoaded, update } = indications;
+	const controlsDisabled = disabled || !workspaceId || !hasLoaded || indications.isSaving;
+	const hasStartedRef = useRef(false);
+
+	useEffect(() => {
+		if (!startWith || !hasLoaded || hasStartedRef.current) {
+			return;
+		}
+		hasStartedRef.current = true;
+		const hasOne = startWith === "schedule" ? drafts.some((draft) => draft.schedule) : drafts.length > 0;
+		if (!hasOne) {
+			update([...drafts, createDraftOfKind(startWith)]);
+		}
+	}, [drafts, hasLoaded, startWith, update]);
+
+	useEffect(() => {
+		onDirtyChange?.(dirty);
+		// Only a change of `dirty` matters, not a new callback.
+	}, [dirty]);
+
 	const lastRunById = useMemo(() => {
 		const byId = new Map<string, RuntimeIndicationRunRecord>();
 		for (const run of indications.runs) {
@@ -108,9 +140,18 @@ export function ProjectIndicationsSettingsSection({
 					size="sm"
 					icon={<Plus size={14} />}
 					disabled={controlsDisabled}
-					onClick={() => indications.update([...indications.drafts, createIndicationDraft()])}
+					onClick={() => update([...drafts, createDraftOfKind("indication")])}
 				>
 					Add indication
+				</Button>
+				<Button
+					variant="ghost"
+					size="sm"
+					icon={<CalendarClock size={14} />}
+					disabled={controlsDisabled}
+					onClick={() => update([...drafts, createDraftOfKind("schedule")])}
+				>
+					Add scheduled instructions
 				</Button>
 				<Button
 					variant="primary"

@@ -474,17 +474,9 @@ body.kb-dependency-link-mode {
 .kb-project-row {
 }
 
-.kb-project-row-actions {
-	opacity: 0;
-}
-
 @media (hover: hover) {
 	.kb-project-row:hover {
 		background: var(--color-surface-2);
-	}
-
-	.kb-project-row:hover .kb-project-row-actions {
-		opacity: 1;
 	}
 }
 

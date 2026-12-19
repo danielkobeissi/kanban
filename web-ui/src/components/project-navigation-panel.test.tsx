@@ -77,6 +77,12 @@ function getButtonByText(container: HTMLElement, text: string): HTMLButtonElemen
 	return button;
 }
 
+vi.mock("@/components/project-indications-dialog", () => ({
+	ProjectIndicationsDialog: ({ projectId, kind }: { projectId: string; kind: string }) => (
+		<div data-testid="indications-dialog">{`${projectId}:${kind}`}</div>
+	),
+}));
+
 describe("ProjectNavigationPanel width persistence", () => {
 	let container: HTMLDivElement;
 	let root: Root;
@@ -234,5 +240,28 @@ describe("ProjectNavigationPanel width persistence", () => {
 
 		expect(container.textContent).toContain("Tips");
 		expect(localStorage.getItem(LocalStorageKey.AgentTipsDismissed)).toBeNull();
+	});
+
+	it("opens a project's indications or schedules from its card without selecting it", () => {
+		const onSelectProject = vi.fn();
+		renderPanel({ onSelectProject });
+		for (const [label, kind] of [
+			["Indications for Kanban", "indication"],
+			["Scheduled instructions for Kanban", "schedule"],
+		]) {
+			act(() => container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)?.click());
+			expect(container.querySelector('[data-testid="indications-dialog"]')?.textContent).toBe(`project-1:${kind}`);
+		}
+		expect(onSelectProject).not.toHaveBeenCalled();
+	});
+
+	it("asks before deleting a project from its bin icon", () => {
+		const onSelectProject = vi.fn();
+		const onRemoveProject = vi.fn(async () => true);
+		renderPanel({ onSelectProject, onRemoveProject });
+		act(() => container.querySelector<HTMLButtonElement>('[aria-label="Delete Kanban"]')?.click());
+		expect(document.body.textContent).toContain("This action cannot be undone.");
+		expect(onRemoveProject).not.toHaveBeenCalled();
+		expect(onSelectProject).not.toHaveBeenCalled();
 	});
 });

@@ -105,6 +105,8 @@ export function useProjectIndications(open: boolean, workspaceId: string | null)
 	const [runs, setRuns] = useState<RuntimeIndicationRunRecord[]>([]);
 	const [keyStore, setKeyStore] = useState<string | null>(null);
 	const [isLoading, setIsLoading] = useState(false);
+	/** Saving replaces the whole list, so nothing may be edited before the saved list was read. */
+	const [hasLoaded, setHasLoaded] = useState(false);
 	const [isSaving, setIsSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [warnings, setWarnings] = useState<string[]>([]);
@@ -117,10 +119,12 @@ export function useProjectIndications(open: boolean, workspaceId: string | null)
 			return;
 		}
 		setIsLoading(true);
+		setHasLoaded(false);
 		try {
 			const response = await getRuntimeTrpcClient(workspaceId).workspace.getIndications.query();
 			setDrafts(response.indications.map(toIndicationDraft));
 			setRuns(response.runs);
+			setHasLoaded(true);
 			setKeyStore(response.keyStore);
 			setError(null);
 			setDirty(false);
@@ -211,6 +215,7 @@ export function useProjectIndications(open: boolean, workspaceId: string | null)
 		runs,
 		keyStore,
 		isLoading,
+		hasLoaded,
 		isSaving,
 		error,
 		warnings,

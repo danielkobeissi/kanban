@@ -48,7 +48,7 @@ function SecretRow({
 	};
 	return (
 		<div className="flex flex-col gap-1.5 rounded-md border border-border bg-surface-1 px-2 py-2">
-			<div className="flex items-center gap-2">
+			<div className="flex flex-wrap items-center gap-2">
 				<KeyRound size={14} className="text-text-tertiary shrink-0" />
 				<input
 					value={secret.name}
@@ -87,7 +87,7 @@ function SecretRow({
 					placeholder="What it is for"
 					aria-label="Secret description"
 					onChange={(event) => update({ ...secret, description: event.target.value })}
-					className={`${INPUT_CLASS} flex-1 min-w-0`}
+					className={`${INPUT_CLASS} flex-1 min-w-40`}
 				/>
 				{onCheck ? (
 					<Button
