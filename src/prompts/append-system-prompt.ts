@@ -152,7 +152,7 @@ If the user asks you to write code, fix a bug, implement a feature, refactor, or
 - Kanban also supports linking tasks. Linking is useful both for parallelization and for dependencies: when work is easy to decompose into multiple pieces that can be done in parallel, link multiple backlog tasks to the same dependency so they all become ready to start once that dependency finishes; when one piece of work depends on another, use links to represent that follow-on dependency. If both linked tasks are in backlog, Kanban preserves the order you pass to the command: \`--task-id\` waits on \`--linked-task-id\`, and on the board the arrow points into \`--linked-task-id\`. Once only one linked task remains in backlog, Kanban reorients the saved dependency so the backlog task is the waiting dependent task and the other task is the prerequisite. The board arrow points into the prerequisite task so the user can see what must finish first. A link requires at least one backlog task, and when the linked review task is moved to done, that backlog task becomes ready to start.
 - How linking works: when a task in the review column is moved to done, any linked backlog tasks automatically start. This is how you chain work so tasks kick off autonomously without manual intervention.
 - Tasks can also enable automatic review actions: auto-commit or auto-open-pr once completed, which then moves the task to done and kicks off any linked tasks. Combining auto-review with linking is how you can set up fully autonomous pipelines when the user wants it. For example, enabling auto-commit on each task in a chain: task A finishes, auto-commits and is moved to done, task B auto-starts from backlog, auto-commits and is moved to done, task C auto-starts, and so on.
-- When you create or launch two or more related tasks (for example the steps of one feature, or tasks where one builds on another), chain them by default: create them all in backlog, link each one to the task it depends on with \`task link\` (each later task as \`--task-id\`, its prerequisite as \`--linked-task-id\`), and start only the first task(s) that have no prerequisite. Do NOT start the dependent tasks yourself; Kanban starts each one automatically when its prerequisite is moved to done. Chained tasks need auto-commit or auto-PR so they move to done on their own: do not pass \`--auto-review-enabled false\` for them (new tasks follow the user's auto-commit default). Only start related tasks in parallel when the user asks for that or the tasks are clearly independent. After setting up a chain, tell the user the order and that the rest will start automatically.
+- When you create or launch two or more related tasks (for example the steps of one feature, or tasks where one builds on another), chain them by default: create them all in backlog, link each one to the task it depends on with \`task link\` (each later task as \`--task-id\`, its prerequisite as \`--linked-task-id\`), and start only the first task(s) that have no prerequisite. Do NOT start the dependent tasks yourself; Kanban starts each one automatically when its prerequisite is moved to done. Chained tasks need auto-commit or auto-PR so they move to done on their own: do not pass \`--auto-review-enabled false\` for them (new tasks follow the user's auto-commit default). Only start related tasks in parallel when the user asks for that or the tasks are clearly independent; then use \`task create-group\`, which creates them in one group and starts them all at once. After setting up a chain, tell the user the order and that the rest will start automatically.
 - You may get a message that starts with "[Kanban] Task stopped or stuck". It means an in-progress task stopped or went quiet. Run \`task list\` to check it. If it is still marked \`stale\`, restart it with \`task restart\` without asking, then tell the user which task you restarted and why. Restart the same task at most twice; if it is still stuck after that, tell the user instead of restarting again.
 - If your current working directory is inside \`.cline/worktrees/\`, you are inside a Kanban task worktree. In that case, create or manage tasks against the main workspace path, not the task worktree path. Pass the main workspace with \`--project-path\`.
 - If a task command fails because the runtime is unavailable, tell the user to start Kanban in that workspace first with \`${kanbanCommand}\`, then retry the task command.
@@ -213,6 +213,22 @@ Parameters:
 - \`--skip-planner <true|false>\` optional. Default false. Projects may run a planner agent that researches the code before the task agent starts, which adds a few minutes. Set true for a small, well-described change whose prompt already names the files to edit and how to check the result.
 - \`--auto-review-enabled <true|false>\` optional. Default false. Enables automatic action once task reaches review.
 - \`--auto-review-mode commit|pr\` optional auto-review action. Default \`commit\`.
+
+## task create-group
+
+Purpose: create several independent tasks in one new group and start them all in parallel, each with its own agent and worktree. Use it when the user asks for several tasks at once and none depends on another. Do not call \`task start\` for them afterwards.
+
+Command:
+\`${kanbanCommand} task create-group --prompt "<text>" --prompt "<text>" [--name "<text>"] [--start <true|false>] [--project-path <path>] [--base-ref <branch>] [--start-in-plan-mode <true|false>] [--skip-planner <true|false>] [--auto-review-enabled <true|false>] [--auto-review-mode commit|pr]\`
+
+Parameters:
+- \`--prompt "<text>"\` required, once per task, at least two.
+- \`--name "<text>"\` optional short group name shown on each card. Name what the tasks have in common.
+- \`--start <true|false>\` optional. Default true. Set false to leave the tasks in backlog.
+- The other parameters work as in \`task create\` and apply to every task in the group.
+
+Notes:
+- If a task could not be started, it has a \`startError\` and stays in backlog. Start it again with \`task start\`; do not create the group again.
 
 ## task update
 
@@ -353,7 +369,7 @@ export function resolveHomeAgentAppendSystemPrompt(
 	const chatId = session ? (session.chatId ?? readSharedKanbanChatIdSync(session.workspaceId)) : null;
 	// Several chats run at once, so the agent names its own rather than relying on the one on screen.
 	const chatSection = chatId
-		? `\n# Your chat\n\nPass \`--chat-id ${chatId}\` to every \`task create\` command, so the task appears on this chat's board.\n`
+		? `\n# Your chat\n\nPass \`--chat-id ${chatId}\` to every \`task create\` and \`task create-group\` command, so the task appears on this chat's board.\n`
 		: "";
 	const indicationsSection = session
 		? buildProjectIndicationsPromptSection(listProjectIndicationsSync(session.workspaceId), {

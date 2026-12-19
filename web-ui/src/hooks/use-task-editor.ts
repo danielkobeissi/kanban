@@ -9,7 +9,13 @@ import {
 	TASK_START_IN_PLAN_MODE_STORAGE_KEY,
 } from "@/hooks/app-utils";
 import type { RuntimeAgentId, RuntimeTaskClineSettings, RuntimeTaskDefaultsSettings } from "@/runtime/types";
-import { addTaskToColumnWithResult, findCardSelection, updateTask, updateTaskTitle } from "@/state/board-state";
+import {
+	addTaskToColumnWithResult,
+	createTaskGroup,
+	findCardSelection,
+	updateTask,
+	updateTaskTitle,
+} from "@/state/board-state";
 import { toTelemetrySelectedAgentId, trackTaskCreated } from "@/telemetry/events";
 import type { BoardCard, BoardData, TaskAutoReviewMode, TaskImage } from "@/types";
 import { resolveTaskAutoReviewMode } from "@/types";
@@ -36,6 +42,11 @@ interface OpenEditTaskOptions {
 
 interface CreateTaskOptions {
 	keepDialogOpen?: boolean;
+}
+
+export interface CreateTasksOptions extends CreateTaskOptions {
+	/** Blank uses the next free "Group N". */
+	groupName?: string;
 }
 
 export interface UseTaskEditorResult {
@@ -83,7 +94,7 @@ export interface UseTaskEditorResult {
 	handleSaveAndStartEditedTask: () => void;
 	handleSaveTaskTitle: (taskId: string, title: string) => void;
 	handleCreateTask: (options?: CreateTaskOptions) => string | null;
-	handleCreateTasks: (prompts: string[], options?: CreateTaskOptions) => string[];
+	handleCreateTasks: (prompts: string[], options?: CreateTasksOptions) => string[];
 	resetTaskEditorState: () => void;
 }
 
@@ -410,7 +421,7 @@ export function useTaskEditor({
 	);
 
 	const handleCreateTasks = useCallback(
-		(prompts: string[], options?: CreateTaskOptions): string[] => {
+		(prompts: string[], options?: CreateTasksOptions): string[] => {
 			const validPrompts = prompts.map((p) => p.trim()).filter(Boolean);
 			if (validPrompts.length === 0) {
 				return [];
@@ -420,6 +431,8 @@ export function useTaskEditor({
 			}
 			const baseRef = newTaskBranchRef || resolvedDefaultTaskBranchRef;
 			const createdTaskIds: string[] = [];
+			const groupName = options?.groupName?.trim();
+			const group = validPrompts.length > 1 || groupName ? createTaskGroup(board, groupName) : undefined;
 			let updatedBoard = board;
 			for (const prompt of validPrompts) {
 				const created = addTaskToColumnWithResult(updatedBoard, "backlog", {
@@ -432,6 +445,7 @@ export function useTaskEditor({
 					clineSettings: newTaskClineSettings,
 					baseRef,
 					chatId: newTaskChatId,
+					group,
 				});
 				updatedBoard = created.board;
 				createdTaskIds.push(created.task.id);

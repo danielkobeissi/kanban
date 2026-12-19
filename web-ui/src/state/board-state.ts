@@ -3,7 +3,12 @@ import { createShortTaskId } from "@runtime-task-id";
 import * as runtimeTaskState from "@runtime-task-state";
 
 import { createInitialBoardData } from "@/data/board-data";
-import type { RuntimeAgentId, RuntimeClineReasoningEffort, RuntimeTaskClineSettings } from "@/runtime/types";
+import type {
+	RuntimeAgentId,
+	RuntimeClineReasoningEffort,
+	RuntimeTaskClineSettings,
+	RuntimeTaskGroup,
+} from "@/runtime/types";
 import { isAllowedCrossColumnCardMove, type ProgrammaticCardMoveInFlight } from "@/state/drag-rules";
 import {
 	type BoardCard,
@@ -29,6 +34,7 @@ export interface TaskDraft {
 	clineSettings?: RuntimeTaskClineSettings;
 	baseRef: string;
 	chatId?: string;
+	group?: RuntimeTaskGroup;
 }
 
 export interface TaskMoveEvent {
@@ -144,6 +150,14 @@ function normalizeTaskClineSettings(input: {
 	};
 }
 
+function normalizeTaskGroup(rawGroup: unknown): RuntimeTaskGroup | undefined {
+	if (!rawGroup || typeof rawGroup !== "object") {
+		return undefined;
+	}
+	const { id, name } = rawGroup as { id?: unknown; name?: unknown };
+	return typeof id === "string" && id && typeof name === "string" && name ? { id, name } : undefined;
+}
+
 function normalizeCard(rawCard: unknown): BoardCard | null {
 	if (!rawCard || typeof rawCard !== "object") {
 		return null;
@@ -165,6 +179,7 @@ function normalizeCard(rawCard: unknown): BoardCard | null {
 		clineModelId?: unknown;
 		clineReasoningEffort?: unknown;
 		chatId?: unknown;
+		group?: unknown;
 		createdAt?: unknown;
 		updatedAt?: unknown;
 	};
@@ -187,6 +202,7 @@ function normalizeCard(rawCard: unknown): BoardCard | null {
 		legacyReasoningEffort: card.clineReasoningEffort,
 	});
 
+	const group = normalizeTaskGroup(card.group);
 	const now = Date.now();
 
 	return {
@@ -204,6 +220,7 @@ function normalizeCard(rawCard: unknown): BoardCard | null {
 		...(typeof card.agentId === "string" && card.agentId ? { agentId: card.agentId as RuntimeAgentId } : {}),
 		...(clineSettings !== undefined ? { clineSettings } : {}),
 		...(typeof card.chatId === "string" && card.chatId ? { chatId: card.chatId } : {}),
+		...(group ? { group } : {}),
 		createdAt: typeof card.createdAt === "number" ? card.createdAt : now,
 		updatedAt: typeof card.updatedAt === "number" ? card.updatedAt : now,
 	};
@@ -330,6 +347,11 @@ export function addTaskToColumn(board: BoardData, columnId: BoardColumnId, draft
 	return addTaskToColumnWithResult(board, columnId, draft).board;
 }
 
+/** The group for tasks about to be created together; a blank name gets the next "Group N". */
+export function createTaskGroup(board: BoardData, name?: string): RuntimeTaskGroup {
+	return runtimeTaskState.createTaskGroup(board, name, createBrowserUuid);
+}
+
 export function addTaskToColumnWithResult(
 	board: BoardData,
 	columnId: BoardColumnId,
@@ -353,6 +375,7 @@ export function addTaskToColumnWithResult(
 			clineSettings: draft.clineSettings,
 			baseRef: draft.baseRef,
 			chatId: draft.chatId,
+			group: draft.group,
 		},
 		createBrowserUuid,
 	);

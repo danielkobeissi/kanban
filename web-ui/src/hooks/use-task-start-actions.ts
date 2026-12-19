@@ -1,6 +1,7 @@
 import type { Dispatch, SetStateAction } from "react";
 import { useCallback, useEffect, useState } from "react";
 
+import type { CreateTasksOptions } from "@/hooks/use-task-editor";
 import { findCardSelection } from "@/state/board-state";
 import type { BoardData } from "@/types";
 
@@ -9,7 +10,7 @@ interface UseTaskStartActionsInput {
 	/** The board as shown; "start all" acts on it alone. */
 	startAllBoard?: BoardData;
 	handleCreateTask: (options?: { keepDialogOpen?: boolean }) => string | null;
-	handleCreateTasks: (prompts: string[], options?: { keepDialogOpen?: boolean }) => string[];
+	handleCreateTasks: (prompts: string[], options?: CreateTasksOptions) => string[];
 	handleStartTask: (taskId: string) => void;
 	handleStartAllBacklogTasks: (taskIds?: string[]) => void;
 	setSelectedTaskId: Dispatch<SetStateAction<string | null>>;
@@ -17,7 +18,7 @@ interface UseTaskStartActionsInput {
 
 export interface UseTaskStartActionsResult {
 	handleCreateAndStartTask: (options?: { keepDialogOpen?: boolean }) => string | null;
-	handleCreateAndStartTasks: (prompts: string[], options?: { keepDialogOpen?: boolean }) => string[];
+	handleCreateAndStartTasks: (prompts: string[], options?: CreateTasksOptions) => string[];
 	handleCreateStartAndOpenTask: (options?: { keepDialogOpen?: boolean }) => string | null;
 	handleStartTaskFromBoard: (taskId: string) => void;
 	handleStartAllBacklogTasksFromBoard: () => void;
@@ -120,7 +121,7 @@ export function useTaskStartActions({
 	);
 
 	const handleCreateAndStartTasks = useCallback(
-		(prompts: string[], options?: { keepDialogOpen?: boolean }): string[] => {
+		(prompts: string[], options?: CreateTasksOptions): string[] => {
 			const taskIds = handleCreateTasks(prompts, options);
 			if (taskIds.length === 0) {
 				return [];

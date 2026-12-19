@@ -129,6 +129,10 @@ function normalizeRuntimeTaskClineSettings(input: {
 	};
 }
 
+/** Tasks created together share one of these; each task carries its own copy. */
+export const runtimeTaskGroupSchema = z.object({ id: z.string(), name: z.string() });
+export type RuntimeTaskGroup = z.infer<typeof runtimeTaskGroupSchema>;
+
 export const runtimeBoardCardSchema = z
 	.object({
 		id: z.string(),
@@ -148,6 +152,7 @@ export const runtimeBoardCardSchema = z
 		baseRef: z.string(),
 		/** The Kanban Agent chat this task was created in; set by the server. */
 		chatId: z.string().optional(),
+		group: runtimeTaskGroupSchema.optional(),
 		createdAt: z.number(),
 		updatedAt: z.number(),
 	})

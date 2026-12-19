@@ -15,6 +15,7 @@ import { buildKanbanRuntimeUrl, getKanbanRuntimeOrigin, getRuntimeFetch } from "
 import {
 	addTaskDependency,
 	addTaskToColumn,
+	createTaskGroup,
 	deleteTasksFromBoard,
 	getTaskColumnId,
 	moveTaskToColumn,
@@ -358,6 +359,7 @@ function formatTaskRecord(
 		autoReviewMode: task.autoReviewMode ?? "commit",
 		...(task.agentId ? { agentId: task.agentId } : {}),
 		...formatTaskClineSettings(task.clineSettings),
+		...(task.group ? { group: task.group } : {}),
 		createdAt: task.createdAt,
 		updatedAt: task.updatedAt,
 		session: session
@@ -480,10 +482,8 @@ async function deleteTaskWorkspace(
 	}
 }
 
-async function createTask(input: {
+interface CreateTaskOptions {
 	cwd: string;
-	title?: string;
-	prompt: string;
 	projectPath?: string;
 	baseRef?: string;
 	startInPlanMode?: boolean;
@@ -493,7 +493,12 @@ async function createTask(input: {
 	agentId?: RuntimeAgentId;
 	clineSettings?: RuntimeTaskClineSettings;
 	chatId?: string;
-}): Promise<JsonRecord> {
+}
+
+/** Adds the tasks to backlog in one board update. With `group`, they all join one new group. */
+async function addTasksToBacklog(
+	input: CreateTaskOptions & { tasks: Array<{ title?: string; prompt: string }>; group?: { name?: string } },
+): Promise<{ workspaceRepoPath: string; tasks: RuntimeBoardCard[] }> {
 	const workspaceRepoPath = await resolveWorkspaceRepoPath(input.projectPath, input.cwd);
 	const workspaceId = await ensureRuntimeWorkspace(workspaceRepoPath);
 	const runtimeClient = createRuntimeTrpcClient(workspaceId);
@@ -504,49 +509,108 @@ async function createTask(input: {
 			: undefined;
 	const autoReviewEnabled = input.autoReviewEnabled ?? taskDefaults?.autoReviewEnabled;
 	const autoReviewMode = input.autoReviewMode ?? taskDefaults?.autoReviewMode;
-	const created = await updateRuntimeWorkspaceState(runtimeClient, workspaceRepoPath, (state) => {
+	const randomUuid = () => globalThis.crypto.randomUUID();
+	const tasks = await updateRuntimeWorkspaceState(runtimeClient, workspaceRepoPath, (state) => {
 		const resolvedBaseRef = (input.baseRef ?? "").trim() || resolveTaskBaseRef(state);
 		if (!resolvedBaseRef) {
 			throw new Error("Could not determine task base branch for this workspace.");
 		}
-		const result = addTaskToColumn(
-			state.board,
-			"backlog",
-			{
-				title: input.title,
-				prompt: input.prompt,
-				startInPlanMode: input.startInPlanMode,
-				skipPlanner: input.skipPlanner,
-				autoReviewEnabled,
-				autoReviewMode,
-				agentId: input.agentId,
-				clineSettings: input.clineSettings,
-				chatId: input.chatId,
-				baseRef: resolvedBaseRef,
-			},
-			() => globalThis.crypto.randomUUID(),
-		);
-		return {
-			board: result.board,
-			value: result.task,
-		};
+		const group = input.group ? createTaskGroup(state.board, input.group.name, randomUuid) : undefined;
+		let board = state.board;
+		const created: RuntimeBoardCard[] = [];
+		for (const { title, prompt } of input.tasks) {
+			const result = addTaskToColumn(
+				board,
+				"backlog",
+				{
+					title,
+					prompt,
+					startInPlanMode: input.startInPlanMode,
+					skipPlanner: input.skipPlanner,
+					autoReviewEnabled,
+					autoReviewMode,
+					agentId: input.agentId,
+					clineSettings: input.clineSettings,
+					chatId: input.chatId,
+					group,
+					baseRef: resolvedBaseRef,
+				},
+				randomUuid,
+			);
+			board = result.board;
+			created.push(result.task);
+		}
+		return { board, value: created };
 	});
+	return { workspaceRepoPath, tasks };
+}
 
+function formatCreatedTask(task: RuntimeBoardCard, workspaceRepoPath: string): JsonRecord {
 	return {
-		ok: true,
-		task: {
-			id: created.id,
-			column: "backlog",
-			workspacePath: workspaceRepoPath,
-			title: created.title,
-			prompt: created.prompt,
-			baseRef: created.baseRef,
-			startInPlanMode: created.startInPlanMode,
-			autoReviewEnabled: created.autoReviewEnabled === true,
-			autoReviewMode: created.autoReviewMode ?? "commit",
-			...(created.agentId ? { agentId: created.agentId } : {}),
-			...formatTaskClineSettings(created.clineSettings),
-		},
+		id: task.id,
+		column: "backlog",
+		workspacePath: workspaceRepoPath,
+		title: task.title,
+		prompt: task.prompt,
+		baseRef: task.baseRef,
+		startInPlanMode: task.startInPlanMode,
+		autoReviewEnabled: task.autoReviewEnabled === true,
+		autoReviewMode: task.autoReviewMode ?? "commit",
+		...(task.agentId ? { agentId: task.agentId } : {}),
+		...formatTaskClineSettings(task.clineSettings),
+	};
+}
+
+async function createTask(input: CreateTaskOptions & { title?: string; prompt: string }): Promise<JsonRecord> {
+	const { workspaceRepoPath, tasks } = await addTasksToBacklog({
+		...input,
+		tasks: [{ title: input.title, prompt: input.prompt }],
+	});
+	const [created] = tasks;
+	if (!created) {
+		throw new Error("Could not create the task.");
+	}
+	return { ok: true, task: formatCreatedTask(created, workspaceRepoPath) };
+}
+
+/** Creates the tasks in one new group and starts them all at once, each with its own agent. */
+async function createTaskGroupCommand(
+	input: CreateTaskOptions & { name?: string; prompts: string[]; start: boolean },
+): Promise<JsonRecord> {
+	const prompts = input.prompts.map((prompt) => prompt.trim()).filter(Boolean);
+	if (prompts.length < 2) {
+		throw new Error("task create-group needs at least two --prompt values.");
+	}
+	const { workspaceRepoPath, tasks } = await addTasksToBacklog({
+		...input,
+		tasks: prompts.map((prompt) => ({ prompt })),
+		group: { name: input.name },
+	});
+	const starts = input.start
+		? await Promise.allSettled(
+				tasks.map((task) => startTask({ cwd: workspaceRepoPath, taskId: task.id, projectPath: workspaceRepoPath })),
+			)
+		: [];
+	const failedCount = starts.filter((start) => start.status === "rejected").length;
+	if (failedCount > 0) {
+		process.exitCode = 1;
+	}
+	return {
+		ok: failedCount === 0,
+		...(failedCount > 0
+			? {
+					error: `${failedCount} of ${tasks.length} tasks could not be started. All of them were created, so start those again with task start.`,
+				}
+			: {}),
+		group: tasks[0]?.group,
+		tasks: tasks.map((task, index) => {
+			const start = starts[index];
+			return {
+				...formatCreatedTask(task, workspaceRepoPath),
+				...(start?.status === "fulfilled" ? { column: "in_progress" } : {}),
+				...(start?.status === "rejected" ? { startError: toErrorMessage(start.reason) } : {}),
+			};
+		}),
 	};
 }
 
@@ -1295,6 +1359,58 @@ export function registerTaskCommand(program: Command): void {
 								modelId: parseOptionalStringOrDefault(options.clineModel) ?? undefined,
 								reasoningEffort: parseTaskClineReasoningEffort(options.clineReasoningEffort),
 							}),
+						}),
+				);
+			},
+		);
+
+	task
+		.command("create-group")
+		.description("Create several tasks in one new group and start them all in parallel.")
+		.requiredOption(
+			"--prompt <text>",
+			"Task prompt text. Repeat it for each task; at least two.",
+			(value: string, previous: string[] | undefined) => [...(previous ?? []), value],
+		)
+		.option("--name <text>", 'Group name. Defaults to the next free "Group N".')
+		.option("--start [value]", "Start the tasks right away (true|false). Default true.")
+		.option("--project-path <path>", "Workspace path. Defaults to current directory workspace.")
+		.option("--base-ref <branch>", "Base branch/ref of every task.")
+		.option("--start-in-plan-mode [value]", "Set plan mode (true|false). Flag-only implies true.")
+		.option("--skip-planner [value]", "Start without the planner stage (true|false). Flag-only implies true.")
+		.option("--auto-review-enabled [value]", "Enable auto-review behavior (true|false). Flag-only implies true.")
+		.option("--auto-review-mode <mode>", "Auto-review mode: commit | pr.", parseAutoReviewMode)
+		.option("--agent-id <id>", "Agent override: cline | claude | codex | droid | gemini | opencode | default.")
+		.option("--chat-id <id>", "Kanban Agent chat the tasks belong to.")
+		.action(
+			async (options: {
+				prompt: string[];
+				name?: string;
+				start?: unknown;
+				projectPath?: string;
+				baseRef?: string;
+				startInPlanMode?: unknown;
+				skipPlanner?: unknown;
+				autoReviewEnabled?: unknown;
+				autoReviewMode?: "commit" | "pr";
+				agentId?: string;
+				chatId?: string;
+			}) => {
+				await runTaskCommand(
+					async () =>
+						await createTaskGroupCommand({
+							cwd: process.cwd(),
+							name: options.name,
+							prompts: options.prompt,
+							start: parseOptionalBooleanOption(options.start, "--start") ?? true,
+							projectPath: options.projectPath,
+							baseRef: options.baseRef,
+							startInPlanMode: parseOptionalBooleanOption(options.startInPlanMode, "--start-in-plan-mode"),
+							skipPlanner: parseOptionalBooleanOption(options.skipPlanner, "--skip-planner"),
+							autoReviewEnabled: parseOptionalBooleanOption(options.autoReviewEnabled, "--auto-review-enabled"),
+							autoReviewMode: options.autoReviewMode,
+							agentId: parseAgentId(options.agentId) ?? undefined,
+							chatId: options.chatId,
 						}),
 				);
 			},

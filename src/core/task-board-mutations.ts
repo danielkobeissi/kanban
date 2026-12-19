@@ -6,6 +6,7 @@ import type {
 	RuntimeBoardDependency,
 	RuntimeTaskAutoReviewMode,
 	RuntimeTaskClineSettings,
+	RuntimeTaskGroup,
 	RuntimeTaskImage,
 } from "./api-contract";
 import { createUniqueTaskId } from "./task-id";
@@ -25,6 +26,7 @@ export interface RuntimeCreateTaskInput {
 	baseRef: string;
 	/** The chat being viewed when the task is created from the board. */
 	chatId?: string;
+	group?: RuntimeTaskGroup;
 }
 
 /** Tasks made before Kanban Agent chats existed. */
@@ -33,6 +35,8 @@ export const EARLIER_TASKS_CHAT_ID = "earlier";
 export const KANBAN_CHAT_TITLE_MAX_LENGTH = 80;
 
 export const KANBAN_CHAT_GROUP_NAME_MAX_LENGTH = 40;
+
+export const TASK_GROUP_NAME_MAX_LENGTH = 40;
 
 export interface RuntimeUpdateTaskInput {
 	title?: string;
@@ -289,6 +293,28 @@ export function updateTaskDependencies(board: RuntimeBoardData): RuntimeBoardDat
 	};
 }
 
+/** The first "Group N" that no task on the board uses yet. */
+export function getNextTaskGroupName(board: RuntimeBoardData): string {
+	const usedNames = new Set(board.columns.flatMap((column) => column.cards.map((card) => card.group?.name)));
+	let number = 1;
+	while (usedNames.has(`Group ${number}`)) {
+		number += 1;
+	}
+	return `Group ${number}`;
+}
+
+/** A new group for tasks about to be created together. A blank name gets the next "Group N". */
+export function createTaskGroup(
+	board: RuntimeBoardData,
+	name: string | undefined,
+	randomUuid: () => string,
+): RuntimeTaskGroup {
+	return {
+		id: randomUuid(),
+		name: name?.trim().slice(0, TASK_GROUP_NAME_MAX_LENGTH).trim() || getNextTaskGroupName(board),
+	};
+}
+
 export function addTaskToColumn(
 	board: RuntimeBoardData,
 	columnId: RuntimeBoardColumnId,
@@ -322,6 +348,7 @@ export function addTaskToColumn(
 		...(input.clineSettings !== undefined ? { clineSettings: cloneTaskClineSettings(input.clineSettings) } : {}),
 		baseRef,
 		...(input.chatId ? { chatId: input.chatId } : {}),
+		...(input.group ? { group: { ...input.group } } : {}),
 		createdAt: now,
 		updatedAt: now,
 	};

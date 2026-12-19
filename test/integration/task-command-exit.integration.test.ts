@@ -469,6 +469,41 @@ describe("source task commands", () => {
 				}
 				expect(taskIds).toHaveLength(3);
 
+				const grouped = await runCliCommandAndCollectOutput({
+					args: [
+						...["task", "create-group", "--name", "Docs", "--start", "false"],
+						...["--prompt", "First grouped task", "--prompt", "Second grouped task"],
+						...["--project-path", projectPath],
+					],
+					cwd: projectPath,
+					env,
+				});
+				expect(grouped.exitCode, grouped.stdout + grouped.stderr).toBe(0);
+				const groupedPayload = JSON.parse(grouped.stdout) as {
+					group: { id: string; name: string };
+					tasks: Array<{ id: string; column: string }>;
+				};
+				expect(groupedPayload.group.name).toBe("Docs");
+				expect(groupedPayload.tasks.map((task) => task.column)).toEqual(["backlog", "backlog"]);
+
+				const listedBacklog = await runCliCommandAndCollectOutput({
+					args: ["task", "list", "--column", "backlog", "--project-path", projectPath],
+					cwd: projectPath,
+					env,
+				});
+				const backlogTasks = (
+					JSON.parse(listedBacklog.stdout) as { tasks: Array<{ id: string; group?: { id: string } }> }
+				).tasks;
+				for (const { id } of groupedPayload.tasks) {
+					expect(backlogTasks.find((task) => task.id === id)?.group).toEqual(groupedPayload.group);
+					const deleted = await runCliCommandAndCollectOutput({
+						args: ["task", "delete", "--task-id", id, "--project-path", projectPath],
+						cwd: projectPath,
+						env,
+					});
+					expect(deleted.exitCode).toBe(0);
+				}
+
 				const movedByDoneAlias = await runCliCommandAndCollectOutput({
 					args: ["task", "done", "--task-id", taskIds[0] ?? "", "--project-path", projectPath],
 					cwd: projectPath,

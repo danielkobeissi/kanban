@@ -69,6 +69,7 @@ describe("TaskCreateDialog auto-start", () => {
 	function renderDialog() {
 		const onCreate = vi.fn(() => "created");
 		const onCreateAndStart = vi.fn(() => "started");
+		const onCreateAndStartMultiple = vi.fn(() => ["a", "b"]);
 		act(() => {
 			root.render(
 				<TaskCreateDialog
@@ -81,7 +82,8 @@ describe("TaskCreateDialog auto-start", () => {
 					onCreate={onCreate}
 					onCreateAndStart={onCreateAndStart}
 					onCreateMultiple={() => []}
-					onCreateAndStartMultiple={() => []}
+					onCreateAndStartMultiple={onCreateAndStartMultiple}
+					nextGroupName="Group 1"
 					startInPlanMode={false}
 					onStartInPlanModeChange={() => {}}
 					autoReviewEnabled={false}
@@ -95,7 +97,7 @@ describe("TaskCreateDialog auto-start", () => {
 				/>,
 			);
 		});
-		return { onCreate, onCreateAndStart };
+		return { onCreate, onCreateAndStart, onCreateAndStartMultiple };
 	}
 
 	it("creates without starting when auto-start is off (the default)", () => {
@@ -124,5 +126,36 @@ describe("TaskCreateDialog auto-start", () => {
 
 		expect(onCreateAndStart).toHaveBeenCalledTimes(1);
 		expect(onCreate).not.toHaveBeenCalled();
+	});
+
+	it("starts several tasks at once under the typed group name", () => {
+		const { onCreateAndStartMultiple } = renderDialog();
+		const clickButton = (text: string) => {
+			const button = Array.from(document.body.querySelectorAll("button")).find((element) =>
+				element.textContent?.includes(text),
+			);
+			act(() => button?.click());
+		};
+		const type = (element: HTMLInputElement | HTMLTextAreaElement | null | undefined, value: string) => {
+			if (!element) {
+				throw new Error("Expected a field.");
+			}
+			const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement;
+			act(() => {
+				Object.getOwnPropertyDescriptor(prototype.prototype, "value")?.set?.call(element, value);
+				element.dispatchEvent(new Event("input", { bubbles: true }));
+			});
+		};
+
+		clickButton("Add several tasks");
+		expect(document.querySelector<HTMLTextAreaElement>("[aria-label='Task 1']")?.value).toBe("Add a multiply helper");
+		type(document.querySelector<HTMLTextAreaElement>("[aria-label='Task 2']"), "Add a divide helper");
+		type(document.querySelector<HTMLInputElement>("input[placeholder='Group 1']"), "Math helpers");
+		clickButton("Start 2 in parallel");
+
+		expect(onCreateAndStartMultiple).toHaveBeenCalledWith(["Add a multiply helper", "Add a divide helper"], {
+			keepDialogOpen: false,
+			groupName: "Math helpers",
+		});
 	});
 });
