@@ -8,7 +8,9 @@ import type { RuntimeBoardData, RuntimeTaskSessionSummary } from "../../src/core
 import type { WorkspaceStateConflictError } from "../../src/state/workspace-state";
 import {
 	activateKanbanChat,
+	createKanbanChatGroup,
 	deleteKanbanChat,
+	deleteKanbanChatGroup,
 	getWorkspacesRootPath,
 	listWorkspaceIndexEntries,
 	loadKanbanChatMessages,
@@ -16,6 +18,7 @@ import {
 	loadWorkspaceContext,
 	loadWorkspaceContextById,
 	loadWorkspaceState,
+	moveKanbanChat,
 	removeWorkspaceIndexEntry,
 	renameKanbanChat,
 	saveWorkspaceState,
@@ -108,13 +111,13 @@ describe.sequential("workspace-state integration", () => {
 			const previousPath = process.env.PATH;
 			try {
 				initGitRepository(workspacePath);
-				const [first] = await loadKanbanChats(workspacePath);
+				const [first] = (await loadKanbanChats(workspacePath)).chats;
 				await startKanbanChat(workspacePath, [{ role: "user", content: "Hello", createdAt: 1 }]);
 
 				// Each git command takes over 100 ms on Windows, and switching used to run several.
 				process.env.PATH = "";
 				await activateKanbanChat(workspacePath, first?.id ?? "");
-				const chats = await loadKanbanChats(workspacePath);
+				const { chats } = await loadKanbanChats(workspacePath);
 				expect(chats.find((chat) => chat.isActive)?.id).toBe(first?.id);
 				expect(await loadKanbanChatMessages(workspacePath, first?.id ?? "")).toHaveLength(1);
 			} finally {
@@ -182,7 +185,7 @@ describe.sequential("workspace-state integration", () => {
 
 				await startKanbanChat(workspacePath, messages);
 
-				const saved = (await loadKanbanChats(workspacePath)).find((chat) => chat.hasMessages);
+				const saved = (await loadKanbanChats(workspacePath)).chats.find((chat) => chat.hasMessages);
 				expect(saved?.title).toBe("Add dark mode");
 				expect(await loadKanbanChatMessages(workspacePath, saved?.id ?? "")).toEqual(messages);
 				expect(await loadKanbanChatMessages(workspacePath, "../board")).toEqual([]);
@@ -201,17 +204,56 @@ describe.sequential("workspace-state integration", () => {
 				initGitRepository(workspacePath);
 				await startKanbanChat(workspacePath, [{ role: "user", content: "Add dark mode", createdAt: 5 }]);
 				const { workspaceId } = await loadWorkspaceContext(workspacePath);
-				const chatId = (await loadKanbanChats(workspacePath)).find((chat) => chat.hasMessages)?.id ?? "";
+				const chatId = (await loadKanbanChats(workspacePath)).chats.find((chat) => chat.hasMessages)?.id ?? "";
 				const transcriptPath = join(getWorkspacesRootPath(), workspaceId, "chats", `${chatId}.json`);
 				expect(existsSync(transcriptPath)).toBe(true);
 
 				await renameKanbanChat(workspacePath, chatId, "Theme work");
-				expect((await loadKanbanChats(workspacePath)).find((chat) => chat.id === chatId)?.title).toBe("Theme work");
+				expect((await loadKanbanChats(workspacePath)).chats.find((chat) => chat.id === chatId)?.title).toBe(
+					"Theme work",
+				);
 
 				await deleteKanbanChat(workspacePath, "../board");
 				await deleteKanbanChat(workspacePath, chatId);
-				expect((await loadKanbanChats(workspacePath)).map((chat) => chat.id)).not.toContain(chatId);
+				expect((await loadKanbanChats(workspacePath)).chats.map((chat) => chat.id)).not.toContain(chatId);
 				expect(existsSync(transcriptPath)).toBe(false);
+			} finally {
+				cleanup();
+			}
+		});
+	});
+
+	it("saves chat groups per project, and keeps the chats of a deleted one", async () => {
+		await withTemporaryHome(async () => {
+			const { path: sandboxRoot, cleanup } = createTempDir("kanban-workspace-");
+			try {
+				const [projectA, projectB] = ["project-a", "project-b"].map((name) => join(sandboxRoot, name)) as [
+					string,
+					string,
+				];
+				for (const projectPath of [projectA, projectB]) {
+					mkdirSync(projectPath, { recursive: true });
+					initGitRepository(projectPath);
+				}
+				await startKanbanChat(projectA, [{ role: "user", content: "Add dark mode", createdAt: 5 }]);
+				const chatId = (await loadKanbanChats(projectA)).chats.find((chat) => chat.hasMessages)?.id ?? "";
+				const groupIdOfChat = async () =>
+					(await loadKanbanChats(projectA)).chats.find((chat) => chat.id === chatId)?.groupId;
+
+				await createKanbanChatGroup(projectA, { name: "Design", color: "purple", chatId });
+				const { groups } = await loadKanbanChats(projectA);
+				expect(groups).toEqual([{ id: expect.any(String), name: "Design", color: "purple" }]);
+				expect(await groupIdOfChat()).toBe(groups[0]?.id);
+				expect((await loadKanbanChats(projectB)).groups).toEqual([]);
+
+				await moveKanbanChat(projectA, chatId, null);
+				expect(await groupIdOfChat()).toBeNull();
+
+				await moveKanbanChat(projectA, chatId, groups[0]?.id ?? "");
+				await deleteKanbanChatGroup(projectA, groups[0]?.id ?? "");
+				expect((await loadKanbanChats(projectA)).groups).toEqual([]);
+				expect(await groupIdOfChat()).toBeNull();
+				expect(await loadKanbanChatMessages(projectA, chatId)).toHaveLength(1);
 			} finally {
 				cleanup();
 			}

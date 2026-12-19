@@ -9,8 +9,10 @@ import {
 	type RuntimeBoardColumnId,
 	type RuntimeBoardData,
 	type RuntimeGitRepositoryInfo,
-	type RuntimeKanbanChat,
+	type RuntimeKanbanChatGroupCreateRequest,
+	type RuntimeKanbanChatGroupUpdateRequest,
 	type RuntimeKanbanChatMessage,
+	type RuntimeKanbanChatsResponse,
 	type RuntimeTaskSessionSummary,
 	type RuntimeWorkspaceStateResponse,
 	type RuntimeWorkspaceStateSaveRequest,
@@ -26,16 +28,21 @@ import {
 	activateChat,
 	adoptSharedSession,
 	assignTasksToChat,
+	createChatGroup,
 	deleteChat,
+	deleteChatGroup,
 	EMPTY_KANBAN_CHATS,
 	ensureActiveChat,
 	findTaskSessionChatId,
 	type KanbanChatsFile,
 	kanbanChatsFileSchema,
+	listKanbanChatGroups,
 	listKanbanChats,
+	moveChatToGroup,
 	noteChatMessage,
 	renameChat,
 	startNextChat,
+	updateChatGroup,
 } from "./kanban-chats";
 
 const RUNTIME_HOME_PARENT_DIR = ".cline";
@@ -366,7 +373,7 @@ async function assignBoardToChats(
 	return assigned.board;
 }
 
-export async function loadKanbanChats(cwd: string): Promise<RuntimeKanbanChat[]> {
+export async function loadKanbanChats(cwd: string): Promise<RuntimeKanbanChatsResponse> {
 	const workspaceId = await resolveWorkspaceId(cwd);
 	const chats = await lockedFileSystem.withLock(getWorkspaceDirectoryLockRequest(workspaceId), async () => {
 		const stored = await readKanbanChats(workspaceId);
@@ -376,7 +383,10 @@ export async function loadKanbanChats(cwd: string): Promise<RuntimeKanbanChat[]>
 		}
 		return current;
 	});
-	return listKanbanChats(await readWorkspaceBoard(workspaceId), chats);
+	return {
+		chats: listKanbanChats(await readWorkspaceBoard(workspaceId), chats),
+		groups: listKanbanChatGroups(chats),
+	};
 }
 
 /** See `findTaskSessionChatId`. */
@@ -419,6 +429,26 @@ export async function activateKanbanChat(cwd: string, chatId: string): Promise<v
 export async function renameKanbanChat(cwd: string, chatId: string, title: string): Promise<void> {
 	const workspaceId = await resolveWorkspaceId(cwd);
 	await updateKanbanChats(workspaceId, (file) => renameChat(file, chatId, title));
+}
+
+export async function moveKanbanChat(cwd: string, chatId: string, groupId: string | null): Promise<void> {
+	const workspaceId = await resolveWorkspaceId(cwd);
+	await updateKanbanChats(workspaceId, (file) => moveChatToGroup(file, chatId, groupId));
+}
+
+export async function createKanbanChatGroup(cwd: string, input: RuntimeKanbanChatGroupCreateRequest): Promise<void> {
+	const workspaceId = await resolveWorkspaceId(cwd);
+	await updateKanbanChats(workspaceId, (file) => createChatGroup(file, input));
+}
+
+export async function updateKanbanChatGroup(cwd: string, input: RuntimeKanbanChatGroupUpdateRequest): Promise<void> {
+	const workspaceId = await resolveWorkspaceId(cwd);
+	await updateKanbanChats(workspaceId, (file) => updateChatGroup(file, input.groupId, input));
+}
+
+export async function deleteKanbanChatGroup(cwd: string, groupId: string): Promise<void> {
+	const workspaceId = await resolveWorkspaceId(cwd);
+	await updateKanbanChats(workspaceId, (file) => deleteChatGroup(file, groupId));
 }
 
 /** Deletes the chat and the conversation saved when it was left. Its agent session is the caller's. */

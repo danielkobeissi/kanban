@@ -10,6 +10,8 @@ const getKanbanChatsMock = vi.hoisted(() => vi.fn());
 const activateKanbanChatMock = vi.hoisted(() => vi.fn());
 const renameKanbanChatMock = vi.hoisted(() => vi.fn());
 const deleteKanbanChatMock = vi.hoisted(() => vi.fn());
+const moveKanbanChatMock = vi.hoisted(() => vi.fn());
+const createKanbanChatGroupMock = vi.hoisted(() => vi.fn());
 const showAppToastMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/runtime/trpc-client", () => ({
@@ -19,6 +21,8 @@ vi.mock("@/runtime/trpc-client", () => ({
 			activateKanbanChat: { mutate: activateKanbanChatMock },
 			renameKanbanChat: { mutate: renameKanbanChatMock },
 			deleteKanbanChat: { mutate: deleteKanbanChatMock },
+			moveKanbanChat: { mutate: moveKanbanChatMock },
+			createKanbanChatGroup: { mutate: createKanbanChatGroupMock },
 		},
 	}),
 }));
@@ -36,6 +40,7 @@ function createChat(id: string, isActive: boolean): RuntimeKanbanChat {
 		hasMessages: true,
 		sessionChatId: id,
 		hasConversation: true,
+		groupId: null,
 		tasks: [],
 	};
 }
@@ -184,5 +189,35 @@ describe("useKanbanChatBoard", () => {
 			"Could not delete the chat: file in use",
 		]);
 		expect(latest?.activeChat?.id).toBe("a");
+	});
+
+	it("shows a new group with its chat once they are saved", async () => {
+		const group = { id: "g", name: "Design", color: "blue" as const };
+		createKanbanChatGroupMock.mockReset().mockImplementation(async () => {
+			getKanbanChatsMock.mockResolvedValue({ chats: [{ ...createChat("a", true), groupId: "g" }], groups: [group] });
+		});
+
+		await act(async () => {
+			await latest?.createGroup("Design", "blue", "a");
+		});
+
+		expect(createKanbanChatGroupMock).toHaveBeenCalledWith({ name: "Design", color: "blue", chatId: "a" });
+		expect(latest?.groups).toEqual([group]);
+		expect(latest?.activeChat?.groupId).toBe("g");
+	});
+
+	it("says when a chat could not be moved", async () => {
+		moveKanbanChatMock.mockReset().mockRejectedValue(new Error("offline"));
+
+		let isMoved: boolean | undefined;
+		await act(async () => {
+			isMoved = await latest?.moveChat("a", null);
+		});
+
+		expect(isMoved).toBe(false);
+		expect(showAppToastMock).toHaveBeenCalledWith({
+			intent: "danger",
+			message: "Could not move the chat: offline",
+		});
 	});
 });

@@ -1,18 +1,28 @@
 import { describe, expect, it } from "vitest";
 import type { RuntimeBoardCard, RuntimeBoardData } from "../../src/core/api-contract";
 import { formatQuotedReply } from "../../src/core/quoted-reply";
-import { EARLIER_TASKS_CHAT_ID, KANBAN_CHAT_TITLE_MAX_LENGTH } from "../../src/core/task-board-mutations";
+import {
+	EARLIER_TASKS_CHAT_ID,
+	KANBAN_CHAT_GROUP_NAME_MAX_LENGTH,
+	KANBAN_CHAT_TITLE_MAX_LENGTH,
+} from "../../src/core/task-board-mutations";
 import {
 	activateChat,
 	adoptSharedSession,
 	assignTasksToChat,
+	createChatGroup,
 	deleteChat,
+	deleteChatGroup,
 	EMPTY_KANBAN_CHATS,
 	findTaskSessionChatId,
+	kanbanChatsFileSchema,
+	listKanbanChatGroups,
 	listKanbanChats,
+	moveChatToGroup,
 	noteChatMessage,
 	renameChat,
 	startNextChat,
+	updateChatGroup,
 } from "../../src/state/kanban-chats";
 
 function card(id: string, chatId?: string): RuntimeBoardCard {
@@ -251,5 +261,83 @@ describe("kanban chats", () => {
 		const { file } = assignTasksToChat(board(), board(card("a")), EMPTY_KANBAN_CHATS, 10);
 		expect(deleteChat(file, "made-up")).toBe(file);
 		expect(deleteChat(file, EARLIER_TASKS_CHAT_ID)).toBe(file);
+	});
+});
+
+describe("chat groups", () => {
+	const { file: oneChat } = assignTasksToChat(board(), board(card("a")), EMPTY_KANBAN_CHATS, 10);
+	const chatId = oneChat.activeChatId ?? "";
+
+	function groupIdOf(file: typeof oneChat): string | null | undefined {
+		return listKanbanChats(board(), file).find((chat) => chat.id === chatId)?.groupId;
+	}
+
+	it("creates a group, with the chat it was made for in it", () => {
+		const empty = createChatGroup(oneChat, { name: "  Release\n work ", color: "green" }, 20);
+		expect(listKanbanChatGroups(empty)).toEqual([{ id: expect.any(String), name: "Release work", color: "green" }]);
+		expect(groupIdOf(empty)).toBeNull();
+
+		const filled = createChatGroup(empty, { name: "Ideas", color: null, chatId }, 30);
+		expect(listKanbanChatGroups(filled).map((group) => group.name)).toEqual(["Release work", "Ideas"]);
+		expect(groupIdOf(filled)).toBe(listKanbanChatGroups(filled)[1]?.id);
+	});
+
+	it("cuts a long name and creates nothing for a blank one", () => {
+		const long = createChatGroup(oneChat, { name: "x".repeat(200), color: null });
+		expect(listKanbanChatGroups(long)[0]?.name).toHaveLength(KANBAN_CHAT_GROUP_NAME_MAX_LENGTH);
+		expect(createChatGroup(oneChat, { name: "  ", color: null })).toBe(oneChat);
+	});
+
+	it("moves a chat between groups and out of them", () => {
+		let file = createChatGroup(oneChat, { name: "One", color: null, chatId }, 20);
+		file = createChatGroup(file, { name: "Two", color: null }, 30);
+		const second = listKanbanChatGroups(file)[1]?.id ?? "";
+
+		const moved = moveChatToGroup(file, chatId, second);
+		expect(groupIdOf(moved)).toBe(second);
+		expect(groupIdOf(moveChatToGroup(moved, chatId, null))).toBeNull();
+
+		expect(moveChatToGroup(moved, chatId, second)).toBe(moved);
+		expect(moveChatToGroup(moved, chatId, "made-up")).toBe(moved);
+		expect(moveChatToGroup(moved, EARLIER_TASKS_CHAT_ID, second)).toBe(moved);
+	});
+
+	it("renames and recolors a group, keeping its chats", () => {
+		const file = createChatGroup(oneChat, { name: "One", color: "red", chatId }, 20);
+		const groupId = listKanbanChatGroups(file)[0]?.id ?? "";
+
+		const updated = updateChatGroup(file, groupId, { name: "First", color: null });
+		expect(listKanbanChatGroups(updated)).toEqual([{ id: groupId, name: "First", color: null }]);
+		expect(groupIdOf(updated)).toBe(groupId);
+
+		expect(updateChatGroup(file, groupId, { name: " ", color: null })).toBe(file);
+		expect(updateChatGroup(file, "made-up", { name: "First", color: null })).toBe(file);
+	});
+
+	it("keeps the chats of a deleted group, ungrouped", () => {
+		const file = createChatGroup(oneChat, { name: "One", color: null, chatId }, 20);
+		const deleted = deleteChatGroup(file, listKanbanChatGroups(file)[0]?.id ?? "");
+
+		expect(listKanbanChatGroups(deleted)).toEqual([]);
+		expect(deleted.chats.map((chat) => chat.id)).toEqual([chatId]);
+		expect(groupIdOf(deleted)).toBeNull();
+		expect(deleteChatGroup(file, "made-up")).toBe(file);
+	});
+
+	it("keeps an unused chat that was put in a group when a new one starts", () => {
+		const grouped = createChatGroup(oneChat, { name: "One", color: null, chatId }, 20);
+
+		const next = startNextChat(board(), grouped, [], 30).file;
+
+		expect(next.activeChatId).not.toBe(chatId);
+		expect(listKanbanChats(board(), next).map((chat) => chat.id)).toEqual([next.activeChatId, chatId]);
+		expect(next.chats.at(-1)?.groupId).toBeUndefined();
+	});
+
+	it("reads files from before groups existed, and groups with a color it does not know", () => {
+		expect(listKanbanChatGroups(kanbanChatsFileSchema.parse(oneChat))).toEqual([]);
+
+		const file = { ...oneChat, groups: [{ id: "g", name: "One", color: "teal" }] };
+		expect(listKanbanChatGroups(kanbanChatsFileSchema.parse(file))).toEqual([{ id: "g", name: "One", color: null }]);
 	});
 });

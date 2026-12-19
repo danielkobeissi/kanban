@@ -1,9 +1,20 @@
 // The Kanban Agent conversations of one project, and which one each task belongs to. A task joins the
 // chat that is current when it is first saved, whether the agent, the CLI or the board created it.
 import { z } from "zod";
-import type { RuntimeBoardData, RuntimeKanbanChat, RuntimeKanbanChatMessage } from "../core/api-contract";
+import {
+	type RuntimeBoardData,
+	type RuntimeKanbanChat,
+	type RuntimeKanbanChatGroup,
+	type RuntimeKanbanChatGroupColor,
+	type RuntimeKanbanChatMessage,
+	runtimeKanbanChatGroupColorSchema,
+} from "../core/api-contract";
 import { parseQuotedReply } from "../core/quoted-reply";
-import { EARLIER_TASKS_CHAT_ID, KANBAN_CHAT_TITLE_MAX_LENGTH } from "../core/task-board-mutations";
+import {
+	EARLIER_TASKS_CHAT_ID,
+	KANBAN_CHAT_GROUP_NAME_MAX_LENGTH,
+	KANBAN_CHAT_TITLE_MAX_LENGTH,
+} from "../core/task-board-mutations";
 
 export const kanbanChatsFileSchema = z.object({
 	activeChatId: z.string().nullable(),
@@ -18,16 +29,32 @@ export const kanbanChatsFileSchema = z.object({
 			hasConversation: z.boolean().optional(),
 			/** It keeps the session every chat used before each had its own. */
 			sharedSession: z.boolean().optional(),
+			groupId: z.string().optional(),
 		}),
 	),
+	groups: z
+		.array(
+			z.object({
+				id: z.string(),
+				name: z.string(),
+				// An unknown color must not make the whole file, and so every chat, unreadable.
+				color: runtimeKanbanChatGroupColorSchema.nullable().catch(null),
+			}),
+		)
+		.optional(),
 	sessionsPerChat: z.boolean().optional(),
 });
 export type KanbanChatsFile = z.infer<typeof kanbanChatsFileSchema>;
 
 export const EMPTY_KANBAN_CHATS: KanbanChatsFile = { activeChatId: null, chats: [] };
 
-function createChatId(now: number): string {
-	return `chat-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+function createId(prefix: "chat" | "group", now: number): string {
+	return `${prefix}-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/** A name the user typed, on one line. Empty when it is blank. */
+function toName(value: string, maxLength: number): string {
+	return value.replace(/\s+/g, " ").trim().slice(0, maxLength).trim();
 }
 
 function toTitle(value: string | null | undefined): string | null {
@@ -40,7 +67,7 @@ export function ensureActiveChat(file: KanbanChatsFile, now: number = Date.now()
 	if (file.activeChatId) {
 		return file;
 	}
-	const id = createChatId(now);
+	const id = createId("chat", now);
 	return { ...file, activeChatId: id, chats: [...file.chats, { id, title: null, createdAt: now }] };
 }
 
@@ -66,7 +93,7 @@ export function activateChat(file: KanbanChatsFile, chatId: string): KanbanChats
 
 /** Gives a chat the name the user chose, which later messages do not replace. Blank names change nothing. */
 export function renameChat(file: KanbanChatsFile, chatId: string, name: string): KanbanChatsFile {
-	const title = name.replace(/\s+/g, " ").trim().slice(0, KANBAN_CHAT_TITLE_MAX_LENGTH).trim();
+	const title = toName(name, KANBAN_CHAT_TITLE_MAX_LENGTH);
 	const target = file.chats.find((chat) => chat.id === chatId);
 	if (!target || !title || target.title === title) {
 		return file;
@@ -92,6 +119,69 @@ export function deleteChat(file: KanbanChatsFile, chatId: string, now: number = 
 		},
 		now,
 	);
+}
+
+export function listKanbanChatGroups(file: KanbanChatsFile): RuntimeKanbanChatGroup[] {
+	return file.groups ?? [];
+}
+
+/** Puts a chat in a group, or with null in none. Unknown chats and groups change nothing. */
+export function moveChatToGroup(file: KanbanChatsFile, chatId: string, groupId: string | null): KanbanChatsFile {
+	const target = file.chats.find((chat) => chat.id === chatId);
+	const isKnownGroup = groupId === null || listKanbanChatGroups(file).some((group) => group.id === groupId);
+	if (!target || !isKnownGroup || (target.groupId ?? null) === groupId) {
+		return file;
+	}
+	return {
+		...file,
+		chats: file.chats.map((chat) => (chat === target ? { ...chat, groupId: groupId ?? undefined } : chat)),
+	};
+}
+
+/** Adds a group, with `chatId` in it when given. Blank names change nothing. */
+export function createChatGroup(
+	file: KanbanChatsFile,
+	input: { name: string; color: RuntimeKanbanChatGroupColor | null; chatId?: string },
+	now: number = Date.now(),
+): KanbanChatsFile {
+	const name = toName(input.name, KANBAN_CHAT_GROUP_NAME_MAX_LENGTH);
+	if (!name) {
+		return file;
+	}
+	const group = { id: createId("group", now), name, color: input.color };
+	const next = { ...file, groups: [...listKanbanChatGroups(file), group] };
+	return input.chatId ? moveChatToGroup(next, input.chatId, group.id) : next;
+}
+
+/** Renames and recolors a group. Blank names and unknown groups change nothing. */
+export function updateChatGroup(
+	file: KanbanChatsFile,
+	groupId: string,
+	input: { name: string; color: RuntimeKanbanChatGroupColor | null },
+): KanbanChatsFile {
+	const name = toName(input.name, KANBAN_CHAT_GROUP_NAME_MAX_LENGTH);
+	const groups = listKanbanChatGroups(file);
+	const target = groups.find((group) => group.id === groupId);
+	if (!target || !name || (target.name === name && target.color === input.color)) {
+		return file;
+	}
+	return {
+		...file,
+		groups: groups.map((group) => (group === target ? { ...group, name, color: input.color } : group)),
+	};
+}
+
+/** Deletes only the group: its chats stay, in no group. */
+export function deleteChatGroup(file: KanbanChatsFile, groupId: string): KanbanChatsFile {
+	const groups = listKanbanChatGroups(file);
+	if (!groups.some((group) => group.id === groupId)) {
+		return file;
+	}
+	return {
+		...file,
+		groups: groups.filter((group) => group.id !== groupId),
+		chats: file.chats.map((chat) => (chat.groupId === groupId ? { ...chat, groupId: undefined } : chat)),
+	};
 }
 
 /** Records that a chat's agent was talked to, titling it after the first message. Null: the shared session. */
@@ -164,7 +254,7 @@ export interface NextChat {
 
 /**
  * Makes a new chat the current one, naming the one being left after its first message. A current
- * chat with no tasks, conversation or name is reused, so "New chat" twice leaves no empty entries.
+ * chat with no tasks, conversation, name or group is reused, so "New chat" twice leaves no empty entries.
  * `leftHasConversation`: the caller knows the agent was used, though no messages can be read.
  */
 export function startNextChat(
@@ -177,18 +267,19 @@ export function startNextChat(
 	const hasTasks = board.columns.some((column) => column.cards.some((card) => card.chatId === file.activeChatId));
 	const hasMessages = messages.length > 0;
 	const active = file.chats.find((chat) => chat.id === file.activeChatId);
-	const isUsed = hasTasks || hasMessages || leftHasConversation || active?.hasConversation || active?.title;
+	const isUsed =
+		hasTasks || hasMessages || leftHasConversation || active?.hasConversation || active?.title || active?.groupId;
 	if (file.activeChatId && !isUsed) {
 		return { file, transcriptChatId: null };
 	}
 	// A conversation that never created a task has no chat record yet.
-	const leftId = file.activeChatId ?? (hasMessages ? createChatId(now - 1) : null);
+	const leftId = file.activeChatId ?? (hasMessages ? createId("chat", now - 1) : null);
 	const chats =
 		leftId && !file.activeChatId
 			? [...file.chats, { id: leftId, title: null, createdAt: messages[0]?.createdAt ?? now }]
 			: file.chats;
 	const title = toTitle(messages.find((message) => message.role === "user")?.content);
-	const id = createChatId(now);
+	const id = createId("chat", now);
 	return {
 		file: {
 			...file,
@@ -217,6 +308,7 @@ export function listKanbanChats(board: RuntimeBoardData, file: KanbanChatsFile):
 		.flatMap((column) => column.cards.map((card) => ({ card, columnId: column.id })))
 		.sort((left, right) => left.card.createdAt - right.card.createdAt);
 	const knownIds = new Set(file.chats.map((chat) => chat.id));
+	const groupIds = new Set(listKanbanChatGroups(file).map((group) => group.id));
 	const toTasks = (matches: (chatId: string | undefined) => boolean) =>
 		cards
 			.filter(({ card }) => matches(card.chatId))
@@ -236,6 +328,7 @@ export function listKanbanChats(board: RuntimeBoardData, file: KanbanChatsFile):
 			hasMessages: chat.hasMessages === true,
 			sessionChatId: chat.sharedSession ? null : chat.id,
 			hasConversation: chat.hasConversation === true,
+			groupId: chat.groupId && groupIds.has(chat.groupId) ? chat.groupId : null,
 			tasks,
 		};
 	});
@@ -249,6 +342,7 @@ export function listKanbanChats(board: RuntimeBoardData, file: KanbanChatsFile):
 			hasMessages: false,
 			sessionChatId: null,
 			hasConversation: false,
+			groupId: null,
 			tasks: earlier,
 		});
 	}
@@ -262,6 +356,7 @@ export function listKanbanChats(board: RuntimeBoardData, file: KanbanChatsFile):
 			chat.isActive ||
 			chat.hasMessages ||
 			chat.hasConversation ||
+			chat.groupId ||
 			chat.tasks.length > 0,
 	);
 }

@@ -3,13 +3,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { showAppToast } from "@/components/app-toaster";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
-import type { RuntimeKanbanChat } from "@/runtime/types";
+import type { RuntimeKanbanChat, RuntimeKanbanChatGroup, RuntimeKanbanChatGroupColor } from "@/runtime/types";
 import { useTrpcQuery } from "@/runtime/use-trpc-query";
 import { filterBoard, isCardInChat } from "@/state/kanban-chat-view";
 import type { BoardData } from "@/types";
 
 export interface KanbanChatBoard {
 	chats: RuntimeKanbanChat[];
+	groups: RuntimeKanbanChatGroup[];
 	viewedChat: RuntimeKanbanChat | null;
 	/** The chat the agent panel talks in. */
 	activeChat: RuntimeKanbanChat | null;
@@ -28,6 +29,14 @@ export interface KanbanChatBoard {
 	renameChat: (chatId: string, title: string) => Promise<boolean>;
 	/** Deleting the current chat opens a new one. False when it failed, after telling the user. */
 	deleteChat: (chatId: string) => Promise<boolean>;
+	/** Null takes the chat out of its group. False when it failed, after telling the user. */
+	moveChat: (chatId: string, groupId: string | null) => Promise<boolean>;
+	/** Puts `chatId`, when given, in the new group. False when it failed, after telling the user. */
+	createGroup: (name: string, color: RuntimeKanbanChatGroupColor | null, chatId?: string) => Promise<boolean>;
+	/** False when it failed, after telling the user. */
+	updateGroup: (groupId: string, name: string, color: RuntimeKanbanChatGroupColor | null) => Promise<boolean>;
+	/** Keeps the group's chats. False when it failed, after telling the user. */
+	deleteGroup: (groupId: string) => Promise<boolean>;
 }
 
 /** Which Kanban Agent chat the board shows. */
@@ -48,7 +57,7 @@ export function useKanbanChatBoard({
 	const activationQueueRef = useRef<Promise<void>>(Promise.resolve());
 	const queryFn = useCallback(async () => {
 		const response = await getRuntimeTrpcClient(workspaceId ?? "").workspace.getKanbanChats.query();
-		return { workspaceId, chats: response.chats };
+		return { workspaceId, chats: response.chats, groups: response.groups };
 	}, [workspaceId]);
 	const { data, refetch } = useTrpcQuery({ enabled: workspaceId !== null, queryFn, retainDataOnError: true });
 	const refreshChats = useCallback(() => void refetch(), [refetch]);
@@ -73,7 +82,8 @@ export function useKanbanChatBoard({
 		}
 	}, [chatClearedVersion, endActivation, refreshChats]);
 
-	const savedChats = data && data.workspaceId === workspaceId ? data.chats : null;
+	const history = data && data.workspaceId === workspaceId ? data : null;
+	const savedChats = history?.chats ?? null;
 	const chats = useMemo(() => {
 		if (!savedChats?.some((chat) => chat.id === activatingChatId)) {
 			return savedChats;
@@ -122,8 +132,8 @@ export function useKanbanChatBoard({
 		[refetch, workspaceId],
 	);
 
-	const changeChat = useCallback(
-		async (action: "rename" | "delete", request: (projectId: string) => Promise<unknown>) => {
+	const saveChange = useCallback(
+		async (action: string, request: (projectId: string) => Promise<unknown>) => {
 			if (!workspaceId) {
 				return false;
 			}
@@ -131,7 +141,7 @@ export function useKanbanChatBoard({
 				await request(workspaceId);
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
-				showAppToast({ intent: "danger", message: `Could not ${action} the chat: ${message}` });
+				showAppToast({ intent: "danger", message: `Could not ${action}: ${message}` });
 				return false;
 			}
 			// Another project may have been opened meanwhile; its chats are not the ones to reload.
@@ -144,20 +154,57 @@ export function useKanbanChatBoard({
 	);
 	const renameChat = useCallback(
 		async (chatId: string, title: string) =>
-			await changeChat(
-				"rename",
+			await saveChange(
+				"rename the chat",
 				async (projectId) =>
 					await getRuntimeTrpcClient(projectId).workspace.renameKanbanChat.mutate({ chatId, title }),
 			),
-		[changeChat],
+		[saveChange],
 	);
 	const deleteChat = useCallback(
 		async (chatId: string) =>
-			await changeChat(
-				"delete",
+			await saveChange(
+				"delete the chat",
 				async (projectId) => await getRuntimeTrpcClient(projectId).workspace.deleteKanbanChat.mutate({ chatId }),
 			),
-		[changeChat],
+		[saveChange],
+	);
+
+	const moveChat = useCallback(
+		async (chatId: string, groupId: string | null) =>
+			await saveChange(
+				"move the chat",
+				async (projectId) =>
+					await getRuntimeTrpcClient(projectId).workspace.moveKanbanChat.mutate({ chatId, groupId }),
+			),
+		[saveChange],
+	);
+	const createGroup = useCallback(
+		async (name: string, color: RuntimeKanbanChatGroupColor | null, chatId?: string) =>
+			await saveChange(
+				"create the group",
+				async (projectId) =>
+					await getRuntimeTrpcClient(projectId).workspace.createKanbanChatGroup.mutate({ name, color, chatId }),
+			),
+		[saveChange],
+	);
+	const updateGroup = useCallback(
+		async (groupId: string, name: string, color: RuntimeKanbanChatGroupColor | null) =>
+			await saveChange(
+				"save the group",
+				async (projectId) =>
+					await getRuntimeTrpcClient(projectId).workspace.updateKanbanChatGroup.mutate({ groupId, name, color }),
+			),
+		[saveChange],
+	);
+	const deleteGroup = useCallback(
+		async (groupId: string) =>
+			await saveChange(
+				"delete the group",
+				async (projectId) =>
+					await getRuntimeTrpcClient(projectId).workspace.deleteKanbanChatGroup.mutate({ groupId }),
+			),
+		[saveChange],
 	);
 
 	const visibleTaskIds = useMemo(() => {
@@ -176,6 +223,7 @@ export function useKanbanChatBoard({
 
 	return {
 		chats: chats ?? [],
+		groups: history?.groups ?? [],
 		viewedChat,
 		isViewingPastChat: viewedChat !== null && !viewedChat.isActive,
 		visibleTaskIds,
@@ -190,5 +238,9 @@ export function useKanbanChatBoard({
 		refreshChats,
 		renameChat,
 		deleteChat,
+		moveChat,
+		createGroup,
+		updateGroup,
+		deleteGroup,
 	};
 }

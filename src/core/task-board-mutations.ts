@@ -32,6 +32,8 @@ export const EARLIER_TASKS_CHAT_ID = "earlier";
 
 export const KANBAN_CHAT_TITLE_MAX_LENGTH = 80;
 
+export const KANBAN_CHAT_GROUP_NAME_MAX_LENGTH = 40;
+
 export interface RuntimeUpdateTaskInput {
 	title?: string;
 	prompt: string;

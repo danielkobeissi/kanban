@@ -33,12 +33,16 @@ import {
 import { getRuntimeIndicationScheduler } from "../indications/runtime-indication-scheduler";
 import {
 	activateKanbanChat,
+	createKanbanChatGroup,
 	deleteKanbanChat,
+	deleteKanbanChatGroup,
 	loadKanbanChatMessages,
 	loadKanbanChats,
+	moveKanbanChat,
 	renameKanbanChat,
 	saveWorkspaceState,
 	startKanbanChat,
+	updateKanbanChatGroup,
 	WorkspaceStateConflictError,
 } from "../state/workspace-state";
 import type { TerminalSessionManager } from "../terminal/session-manager";
@@ -494,23 +498,37 @@ export function createWorkspaceApi(deps: CreateWorkspaceApiDependencies): Runtim
 		loadKanbanChatMessages: async (workspaceScope, input) => ({
 			messages: await loadKanbanChatMessages(workspaceScope.workspacePath, input.chatId),
 		}),
-		loadKanbanChats: async (workspaceScope) => ({
-			chats: await loadKanbanChats(workspaceScope.workspacePath),
-		}),
+		loadKanbanChats: async (workspaceScope) => await loadKanbanChats(workspaceScope.workspacePath),
 		activateKanbanChat: async (workspaceScope, input) => {
 			await activateKanbanChat(workspaceScope.workspacePath, input.chatId);
-			return { chats: await loadKanbanChats(workspaceScope.workspacePath) };
+			return await loadKanbanChats(workspaceScope.workspacePath);
 		},
 		renameKanbanChat: async (workspaceScope, input) => {
 			await renameKanbanChat(workspaceScope.workspacePath, input.chatId, input.title);
-			return { chats: await loadKanbanChats(workspaceScope.workspacePath) };
+			return await loadKanbanChats(workspaceScope.workspacePath);
+		},
+		moveKanbanChat: async (workspaceScope, input) => {
+			await moveKanbanChat(workspaceScope.workspacePath, input.chatId, input.groupId);
+			return await loadKanbanChats(workspaceScope.workspacePath);
+		},
+		createKanbanChatGroup: async (workspaceScope, input) => {
+			await createKanbanChatGroup(workspaceScope.workspacePath, input);
+			return await loadKanbanChats(workspaceScope.workspacePath);
+		},
+		updateKanbanChatGroup: async (workspaceScope, input) => {
+			await updateKanbanChatGroup(workspaceScope.workspacePath, input);
+			return await loadKanbanChats(workspaceScope.workspacePath);
+		},
+		deleteKanbanChatGroup: async (workspaceScope, input) => {
+			await deleteKanbanChatGroup(workspaceScope.workspacePath, input.groupId);
+			return await loadKanbanChats(workspaceScope.workspacePath);
 		},
 		deleteKanbanChat: async (workspaceScope, input) => {
-			const chats = await loadKanbanChats(workspaceScope.workspacePath);
-			const chat = chats.find((candidate) => candidate.id === input.chatId);
+			const history = await loadKanbanChats(workspaceScope.workspacePath);
+			const chat = history.chats.find((candidate) => candidate.id === input.chatId);
 			// "Earlier tasks" is no chat: having no session id there does not mean the shared session.
 			if (!chat || chat.id === EARLIER_TASKS_CHAT_ID) {
-				return { chats };
+				return history;
 			}
 			const toSessionId = (agentId: RuntimeAgentId) =>
 				createHomeAgentSessionId(workspaceScope.workspaceId, agentId, chat.sessionChatId ?? undefined);
@@ -527,12 +545,12 @@ export function createWorkspaceApi(deps: CreateWorkspaceApiDependencies): Runtim
 			await clineTaskSessionService.deleteTaskSession(toSessionId("cline"));
 			await deleteKanbanChat(workspaceScope.workspacePath, chat.id);
 			deps.broadcastTaskChatCleared?.(workspaceScope.workspaceId, toSessionId("cline"));
-			return { chats: await loadKanbanChats(workspaceScope.workspacePath) };
+			return await loadKanbanChats(workspaceScope.workspacePath);
 		},
 		startKanbanChat: async (workspaceScope, input) => {
 			// The session keeps its own conversation, so there are no messages to save.
 			await startKanbanChat(workspaceScope.workspacePath, [], input ?? {});
-			return { chats: await loadKanbanChats(workspaceScope.workspacePath) };
+			return await loadKanbanChats(workspaceScope.workspacePath);
 		},
 		loadState: async (workspaceScope) => {
 			const snapshot = await deps.buildWorkspaceStateSnapshot(

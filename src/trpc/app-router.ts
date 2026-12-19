@@ -62,8 +62,12 @@ import type {
 	RuntimeIndicationSecretCheckResponse,
 	RuntimeKanbanChatActivateRequest,
 	RuntimeKanbanChatDeleteRequest,
+	RuntimeKanbanChatGroupCreateRequest,
+	RuntimeKanbanChatGroupDeleteRequest,
+	RuntimeKanbanChatGroupUpdateRequest,
 	RuntimeKanbanChatMessagesRequest,
 	RuntimeKanbanChatMessagesResponse,
+	RuntimeKanbanChatMoveRequest,
 	RuntimeKanbanChatRenameRequest,
 	RuntimeKanbanChatStartRequest,
 	RuntimeKanbanChatsResponse,
@@ -179,8 +183,12 @@ import {
 	runtimeIndicationSecretCheckResponseSchema,
 	runtimeKanbanChatActivateRequestSchema,
 	runtimeKanbanChatDeleteRequestSchema,
+	runtimeKanbanChatGroupCreateRequestSchema,
+	runtimeKanbanChatGroupDeleteRequestSchema,
+	runtimeKanbanChatGroupUpdateRequestSchema,
 	runtimeKanbanChatMessagesRequestSchema,
 	runtimeKanbanChatMessagesResponseSchema,
+	runtimeKanbanChatMoveRequestSchema,
 	runtimeKanbanChatRenameRequestSchema,
 	runtimeKanbanChatStartRequestSchema,
 	runtimeKanbanChatsResponseSchema,
@@ -372,6 +380,22 @@ export interface RuntimeTrpcContext {
 		deleteKanbanChat: (
 			scope: RuntimeTrpcWorkspaceScope,
 			input: RuntimeKanbanChatDeleteRequest,
+		) => Promise<RuntimeKanbanChatsResponse>;
+		moveKanbanChat: (
+			scope: RuntimeTrpcWorkspaceScope,
+			input: RuntimeKanbanChatMoveRequest,
+		) => Promise<RuntimeKanbanChatsResponse>;
+		createKanbanChatGroup: (
+			scope: RuntimeTrpcWorkspaceScope,
+			input: RuntimeKanbanChatGroupCreateRequest,
+		) => Promise<RuntimeKanbanChatsResponse>;
+		updateKanbanChatGroup: (
+			scope: RuntimeTrpcWorkspaceScope,
+			input: RuntimeKanbanChatGroupUpdateRequest,
+		) => Promise<RuntimeKanbanChatsResponse>;
+		deleteKanbanChatGroup: (
+			scope: RuntimeTrpcWorkspaceScope,
+			input: RuntimeKanbanChatGroupDeleteRequest,
 		) => Promise<RuntimeKanbanChatsResponse>;
 		startKanbanChat: (
 			scope: RuntimeTrpcWorkspaceScope,
@@ -855,6 +879,30 @@ export const runtimeAppRouter = t.router({
 			.output(runtimeKanbanChatsResponseSchema)
 			.mutation(async ({ ctx, input }) => {
 				return await ctx.workspaceApi.deleteKanbanChat(ctx.workspaceScope, input);
+			}),
+		moveKanbanChat: workspaceProcedure
+			.input(runtimeKanbanChatMoveRequestSchema)
+			.output(runtimeKanbanChatsResponseSchema)
+			.mutation(async ({ ctx, input }) => {
+				return await ctx.workspaceApi.moveKanbanChat(ctx.workspaceScope, input);
+			}),
+		createKanbanChatGroup: workspaceProcedure
+			.input(runtimeKanbanChatGroupCreateRequestSchema)
+			.output(runtimeKanbanChatsResponseSchema)
+			.mutation(async ({ ctx, input }) => {
+				return await ctx.workspaceApi.createKanbanChatGroup(ctx.workspaceScope, input);
+			}),
+		updateKanbanChatGroup: workspaceProcedure
+			.input(runtimeKanbanChatGroupUpdateRequestSchema)
+			.output(runtimeKanbanChatsResponseSchema)
+			.mutation(async ({ ctx, input }) => {
+				return await ctx.workspaceApi.updateKanbanChatGroup(ctx.workspaceScope, input);
+			}),
+		deleteKanbanChatGroup: workspaceProcedure
+			.input(runtimeKanbanChatGroupDeleteRequestSchema)
+			.output(runtimeKanbanChatsResponseSchema)
+			.mutation(async ({ ctx, input }) => {
+				return await ctx.workspaceApi.deleteKanbanChatGroup(ctx.workspaceScope, input);
 			}),
 		startKanbanChat: workspaceProcedure
 			.input(runtimeKanbanChatStartRequestSchema)

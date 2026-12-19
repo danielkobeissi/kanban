@@ -13,6 +13,7 @@ function chat(id: string, sessionChatId: string | null): RuntimeKanbanChat {
 		hasMessages: false,
 		sessionChatId,
 		hasConversation: false,
+		groupId: null,
 		tasks: [],
 	};
 }

@@ -27,6 +27,7 @@ function createChat(id: string, sessionChatId: string | null): RuntimeKanbanChat
 		hasMessages: false,
 		sessionChatId,
 		hasConversation: true,
+		groupId: null,
 		tasks: [],
 	};
 }
@@ -49,11 +50,10 @@ describe("createWorkspaceApi deleteKanbanChat", () => {
 
 	beforeEach(() => {
 		vi.resetAllMocks();
-		stateMocks.loadKanbanChats.mockResolvedValue([
-			createChat("chat-1", "chat-1"),
-			createChat("chat-0", null),
-			createChat(EARLIER_TASKS_CHAT_ID, null),
-		]);
+		stateMocks.loadKanbanChats.mockResolvedValue({
+			chats: [createChat("chat-1", "chat-1"), createChat("chat-0", null), createChat(EARLIER_TASKS_CHAT_ID, null)],
+			groups: [],
+		});
 	});
 
 	it("ends the chat's agents and deletes their conversation before the chat", async () => {

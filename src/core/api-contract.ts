@@ -1358,9 +1358,21 @@ export const runtimeKanbanChatSchema = z.object({
 	/** Names this chat's agent session; null for the one that keeps the old shared session. */
 	sessionChatId: z.string().nullable(),
 	hasConversation: z.boolean(),
+	/** The group the user put it in; null when it is in none. */
+	groupId: z.string().nullable(),
 	tasks: z.array(z.object({ id: z.string(), title: z.string(), columnId: runtimeBoardColumnIdSchema })),
 });
 export type RuntimeKanbanChat = z.infer<typeof runtimeKanbanChatSchema>;
+
+export const runtimeKanbanChatGroupColorSchema = z.enum(["blue", "green", "orange", "red", "purple"]);
+export type RuntimeKanbanChatGroupColor = z.infer<typeof runtimeKanbanChatGroupColorSchema>;
+
+export const runtimeKanbanChatGroupSchema = z.object({
+	id: z.string(),
+	name: z.string(),
+	color: runtimeKanbanChatGroupColorSchema.nullable(),
+});
+export type RuntimeKanbanChatGroup = z.infer<typeof runtimeKanbanChatGroupSchema>;
 
 export const runtimeKanbanChatActivateRequestSchema = z.object({ chatId: z.string() });
 export type RuntimeKanbanChatActivateRequest = z.infer<typeof runtimeKanbanChatActivateRequestSchema>;
@@ -1370,6 +1382,28 @@ export type RuntimeKanbanChatRenameRequest = z.infer<typeof runtimeKanbanChatRen
 
 export const runtimeKanbanChatDeleteRequestSchema = z.object({ chatId: z.string() });
 export type RuntimeKanbanChatDeleteRequest = z.infer<typeof runtimeKanbanChatDeleteRequestSchema>;
+
+/** A null group takes the chat out of the one it is in. */
+export const runtimeKanbanChatMoveRequestSchema = z.object({ chatId: z.string(), groupId: z.string().nullable() });
+export type RuntimeKanbanChatMoveRequest = z.infer<typeof runtimeKanbanChatMoveRequestSchema>;
+
+export const runtimeKanbanChatGroupCreateRequestSchema = z.object({
+	name: z.string().trim().min(1),
+	color: runtimeKanbanChatGroupColorSchema.nullable(),
+	/** The chat to put in the new group. */
+	chatId: z.string().optional(),
+});
+export type RuntimeKanbanChatGroupCreateRequest = z.infer<typeof runtimeKanbanChatGroupCreateRequestSchema>;
+
+export const runtimeKanbanChatGroupUpdateRequestSchema = z.object({
+	groupId: z.string(),
+	name: z.string().trim().min(1),
+	color: runtimeKanbanChatGroupColorSchema.nullable(),
+});
+export type RuntimeKanbanChatGroupUpdateRequest = z.infer<typeof runtimeKanbanChatGroupUpdateRequestSchema>;
+
+export const runtimeKanbanChatGroupDeleteRequestSchema = z.object({ groupId: z.string() });
+export type RuntimeKanbanChatGroupDeleteRequest = z.infer<typeof runtimeKanbanChatGroupDeleteRequestSchema>;
 
 export const runtimeKanbanChatStartRequestSchema = z
 	.object({
@@ -1394,7 +1428,10 @@ export const runtimeKanbanChatMessagesResponseSchema = z.object({
 });
 export type RuntimeKanbanChatMessagesResponse = z.infer<typeof runtimeKanbanChatMessagesResponseSchema>;
 
-export const runtimeKanbanChatsResponseSchema = z.object({ chats: z.array(runtimeKanbanChatSchema) });
+export const runtimeKanbanChatsResponseSchema = z.object({
+	chats: z.array(runtimeKanbanChatSchema),
+	groups: z.array(runtimeKanbanChatGroupSchema),
+});
 export type RuntimeKanbanChatsResponse = z.infer<typeof runtimeKanbanChatsResponseSchema>;
 
 export const runtimeTaskReviewResponseSchema = z.object({
