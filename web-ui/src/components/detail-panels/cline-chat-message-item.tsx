@@ -1,6 +1,8 @@
 import * as Collapsible from "@radix-ui/react-collapsible";
-import { Brain, ChevronDown, ChevronRight, XCircle } from "lucide-react";
+import { parseQuotedReply, type QuotedMessage } from "@runtime-quoted-reply";
+import { Brain, ChevronDown, ChevronRight, Reply, XCircle } from "lucide-react";
 import { type ReactElement, useEffect, useMemo, useRef, useState } from "react";
+import { ChatMessageQuote } from "@/components/detail-panels/chat-message-quote";
 import {
 	formatToolInputForDisplay,
 	getToolDisplay,
@@ -175,7 +177,32 @@ function ReasoningMessageBlock({ message }: { message: ClineChatMessage }): Reac
 	);
 }
 
-export function ClineChatMessageItem({ message }: { message: ClineChatMessage }): ReactElement {
+function ReplyToMessageButton({ onClick, className }: { onClick: () => void; className: string }): ReactElement {
+	return (
+		<button
+			type="button"
+			aria-label="Reply to message"
+			title="Reply"
+			className={cn(
+				"absolute flex size-6 cursor-pointer items-center justify-center rounded-md border border-border-bright bg-surface-2 text-text-secondary opacity-0 hover:bg-surface-3 hover:text-text-primary",
+				"group-hover/message:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-accent [@media(hover:none)]:opacity-100",
+				className,
+			)}
+			onClick={onClick}
+		>
+			<Reply size={14} />
+		</button>
+	);
+}
+
+export function ClineChatMessageItem({
+	message,
+	onReply,
+}: {
+	message: ClineChatMessage;
+	/** Starts a reply to this message. Left out where replying isn't possible. */
+	onReply?: (quote: QuotedMessage) => void;
+}): ReactElement {
 	if (message.role === "tool") {
 		return <ToolMessageBlock message={message} />;
 	}
@@ -183,13 +210,24 @@ export function ClineChatMessageItem({ message }: { message: ClineChatMessage })
 		return <ReasoningMessageBlock message={message} />;
 	}
 	if (message.role === "user") {
-		const hasText = message.content.trim().length > 0;
+		const { text, quote } = parseQuotedReply(message.content);
+		const hasText = text.trim().length > 0;
 		const hasImages = Boolean(message.images && message.images.length > 0);
 		return (
-			<div className="ml-auto max-w-[85%] rounded-md bg-accent/10 border border-accent/20 px-3 py-2 text-sm text-text-primary">
-				{hasText ? <div className="whitespace-pre-wrap break-words">{message.content}</div> : null}
+			<div
+				data-chat-message-role="user"
+				className="group/message relative ml-auto max-w-[85%] rounded-md bg-accent/10 border border-accent/20 px-3 py-2 text-sm text-text-primary"
+			>
+				{quote ? <ChatMessageQuote quote={quote} className={hasText || hasImages ? "mb-2" : undefined} /> : null}
+				{hasText ? <div className="whitespace-pre-wrap break-words">{text}</div> : null}
 				{hasImages ? (
 					<TaskImageStrip images={message.images ?? []} className={hasText ? "mt-2" : undefined} />
+				) : null}
+				{onReply && hasText ? (
+					<ReplyToMessageButton
+						className="top-0 right-full mr-1"
+						onClick={() => onReply({ role: "user", text })}
+					/>
 				) : null}
 			</div>
 		);
@@ -197,8 +235,17 @@ export function ClineChatMessageItem({ message }: { message: ClineChatMessage })
 	if (message.role === "assistant") {
 		const normalizedAssistantContent = message.content.replace(/^\n+/, "");
 		return (
-			<div className="min-w-0 w-full px-1.5 text-sm text-text-primary">
+			<div
+				data-chat-message-role="assistant"
+				className="group/message relative min-w-0 w-full px-1.5 text-sm text-text-primary"
+			>
 				<ClineMarkdownContent content={normalizedAssistantContent} />
+				{onReply && normalizedAssistantContent.trim() ? (
+					<ReplyToMessageButton
+						className="right-0 bottom-0"
+						onClick={() => onReply({ role: "assistant", text: normalizedAssistantContent })}
+					/>
+				) : null}
 			</div>
 		);
 	}

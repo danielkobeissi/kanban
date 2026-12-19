@@ -1,6 +1,7 @@
 // Builds the view model for the native Cline chat panel.
 // Keep panel-specific UI state here so the panel component can stay mostly
 // declarative and shared across detail and sidebar surfaces.
+import { formatQuotedReply, type QuotedMessage } from "@runtime-quoted-reply";
 import { useCallback, useState } from "react";
 
 import type { ClineChatActionResult } from "@/hooks/use-cline-chat-runtime-actions";
@@ -43,7 +44,11 @@ interface UseClineChatPanelControllerResult {
 	showActionFooter: boolean;
 	showCancelAutomaticAction: boolean;
 	handleSendText: (text: string, mode?: RuntimeTaskSessionMode, images?: RuntimeTaskImage[]) => Promise<boolean>;
-	handleSendDraft: (mode?: RuntimeTaskSessionMode, images?: RuntimeTaskImage[]) => Promise<boolean>;
+	handleSendDraft: (
+		mode?: RuntimeTaskSessionMode,
+		images?: RuntimeTaskImage[],
+		replyTo?: QuotedMessage | null,
+	) => Promise<boolean>;
 	handleCancelTurn: () => void;
 }
 
@@ -100,8 +105,15 @@ export function useClineChatPanelController({
 	);
 
 	const handleSendDraft = useCallback(
-		async (mode?: RuntimeTaskSessionMode, images?: RuntimeTaskImage[]): Promise<boolean> => {
-			const sent = await handleSendText(draft, mode, images);
+		async (
+			mode?: RuntimeTaskSessionMode,
+			images?: RuntimeTaskImage[],
+			replyTo?: QuotedMessage | null,
+		): Promise<boolean> => {
+			// A quote alone is not a message.
+			const hasContent = draft.trim().length > 0 || Boolean(images?.length);
+			const text = replyTo && hasContent ? formatQuotedReply(draft, replyTo) : draft;
+			const sent = await handleSendText(text, mode, images);
 			if (sent) {
 				setDraft("");
 			}

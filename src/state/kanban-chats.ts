@@ -2,6 +2,7 @@
 // chat that is current when it is first saved, whether the agent, the CLI or the board created it.
 import { z } from "zod";
 import type { RuntimeBoardData, RuntimeKanbanChat, RuntimeKanbanChatMessage } from "../core/api-contract";
+import { parseQuotedReply } from "../core/quoted-reply";
 import { EARLIER_TASKS_CHAT_ID } from "../core/task-board-mutations";
 
 export const kanbanChatsFileSchema = z.object({
@@ -32,7 +33,7 @@ function createChatId(now: number): string {
 }
 
 function toTitle(value: string | null | undefined): string | null {
-	const firstLine = value?.trim().split("\n")[0]?.trim() ?? "";
+	const firstLine = value ? (parseQuotedReply(value).text.trim().split("\n")[0]?.trim() ?? "") : "";
 	return firstLine ? firstLine.slice(0, MAX_CHAT_TITLE_LENGTH) : null;
 }
 

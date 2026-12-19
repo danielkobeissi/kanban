@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RuntimeBoardCard, RuntimeBoardData } from "../../src/core/api-contract";
+import { formatQuotedReply } from "../../src/core/quoted-reply";
 import { EARLIER_TASKS_CHAT_ID } from "../../src/core/task-board-mutations";
 import {
 	activateChat,
@@ -137,5 +138,15 @@ describe("kanban chats", () => {
 		const second = startNextChat(board(), first, [], 20, true).file;
 		expect(second.activeChatId).not.toBe(first.activeChatId);
 		expect(listKanbanChats(board(), second)).toHaveLength(2);
+	});
+
+	it("titles a chat after the reply, never after the quote", () => {
+		const { file } = assignTasksToChat(board(), board(card("a")), EMPTY_KANBAN_CHATS, 10);
+		const quote = { role: "assistant" as const, text: "quoted" };
+
+		expect(noteChatMessage(file, file.activeChatId, formatQuotedReply("my reply", quote)).chats[0]?.title).toBe(
+			"my reply",
+		);
+		expect(noteChatMessage(file, file.activeChatId, formatQuotedReply("", quote)).chats[0]?.title).toBeNull();
 	});
 });

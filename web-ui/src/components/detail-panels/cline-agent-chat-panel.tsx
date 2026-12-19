@@ -2,6 +2,7 @@
 // Rendering lives here, while session state and action wiring come from the
 // controller hook so multiple surfaces can share the same behavior.
 
+import type { QuotedMessage } from "@runtime-quoted-reply";
 import { AlertTriangle } from "lucide-react";
 import React, {
 	type ReactElement,
@@ -14,6 +15,7 @@ import React, {
 	useState,
 } from "react";
 
+import { ChatSelectionReplyButton } from "@/components/detail-panels/chat-selection-reply-button";
 import { ClineChatComposer } from "@/components/detail-panels/cline-chat-composer";
 import { ClineChatMessageItem } from "@/components/detail-panels/cline-chat-message-item";
 import {
@@ -173,6 +175,8 @@ export const ClineAgentChatPanel = React.forwardRef<ClineAgentChatPanelHandle, C
 			return persistedMode ?? summary?.mode ?? defaultMode;
 		});
 		const [draftImages, setDraftImages] = useState<TaskImage[]>([]);
+		const [replyTo, setReplyTo] = useState<QuotedMessage | null>(null);
+		const handleCancelReply = useCallback(() => setReplyTo(null), []);
 		const clineSettings = useRuntimeSettingsClineController({
 			open: true,
 			workspaceId,
@@ -255,6 +259,7 @@ export const ClineAgentChatPanel = React.forwardRef<ClineAgentChatPanelHandle, C
 
 		useEffect(() => {
 			setComposerError(null);
+			setReplyTo(null);
 		}, [taskId]);
 
 		useEffect(() => {
@@ -397,8 +402,9 @@ export const ClineAgentChatPanel = React.forwardRef<ClineAgentChatPanelHandle, C
 					return;
 				}
 			}
-			const sent = await handleSendDraft(mode, draftImages);
+			const sent = await handleSendDraft(mode, draftImages, replyTo);
 			if (sent) {
+				setReplyTo(null);
 				setDraftImages([]);
 			}
 		}, [
@@ -408,6 +414,7 @@ export const ClineAgentChatPanel = React.forwardRef<ClineAgentChatPanelHandle, C
 			isSavingModel,
 			mode,
 			persistClineModelSettings,
+			replyTo,
 		]);
 
 		return (
@@ -418,11 +425,16 @@ export const ClineAgentChatPanel = React.forwardRef<ClineAgentChatPanelHandle, C
 					onScroll={handleMessageListScroll}
 				>
 					{messages.map((message) => (
-						<ClineChatMessageItem key={message.id} message={message} />
+						<ClineChatMessageItem
+							key={message.id}
+							message={message}
+							onReply={onSendMessage ? setReplyTo : undefined}
+						/>
 					))}
 					{showAgentProgressIndicator ? <ClineThinkingIndicator /> : null}
 					{isCreditLimitNoticeVisible ? <ClineCreditLimitNotice /> : null}
 				</div>
+				{onSendMessage ? <ChatSelectionReplyButton containerRef={scrollContainerRef} onReply={setReplyTo} /> : null}
 				{panelError ? (
 					<div className="border-t border-status-red/30 bg-status-red/10 px-2 py-2 text-xs text-status-red">
 						{panelError}
@@ -435,6 +447,8 @@ export const ClineAgentChatPanel = React.forwardRef<ClineAgentChatPanelHandle, C
 						onDraftChange={setDraft}
 						images={draftImages}
 						onImagesChange={setDraftImages}
+						replyTo={replyTo}
+						onCancelReply={handleCancelReply}
 						placeholder={composerPlaceholder}
 						mode={mode}
 						onModeChange={handleModeChange}
