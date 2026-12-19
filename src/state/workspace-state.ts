@@ -28,6 +28,7 @@ import {
 	assignTasksToChat,
 	EMPTY_KANBAN_CHATS,
 	ensureActiveChat,
+	findTaskSessionChatId,
 	type KanbanChatsFile,
 	kanbanChatsFileSchema,
 	listKanbanChats,
@@ -374,6 +375,12 @@ export async function loadKanbanChats(cwd: string): Promise<RuntimeKanbanChat[]>
 		return current;
 	});
 	return listKanbanChats(await readWorkspaceBoard(workspaceId), chats);
+}
+
+/** See `findTaskSessionChatId`. */
+export async function loadTaskSessionChatId(workspaceId: string, taskId: string): Promise<string | null> {
+	const [board, chats] = await Promise.all([readWorkspaceBoard(workspaceId), readKanbanChats(workspaceId)]);
+	return findTaskSessionChatId(board, chats, taskId);
 }
 
 function getKanbanChatTranscriptPath(workspaceId: string, chatId: string): string {

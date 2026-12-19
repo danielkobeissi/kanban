@@ -7,6 +7,7 @@ import {
 	adoptSharedSession,
 	assignTasksToChat,
 	EMPTY_KANBAN_CHATS,
+	findTaskSessionChatId,
 	listKanbanChats,
 	noteChatMessage,
 	startNextChat,
@@ -148,5 +149,23 @@ describe("kanban chats", () => {
 			"my reply",
 		);
 		expect(noteChatMessage(file, file.activeChatId, formatQuotedReply("", quote)).chats[0]?.title).toBeNull();
+	});
+
+	it("finds the session of the chat a task belongs to, whichever chat is current", () => {
+		const file = {
+			activeChatId: "b",
+			chats: [
+				{ id: "shared", title: null, createdAt: 1, sharedSession: true },
+				{ id: "a", title: null, createdAt: 2 },
+				{ id: "b", title: null, createdAt: 3 },
+			],
+		};
+		const tasks = board(card("in-a", "a"), card("in-shared", "shared"), card("old"), card("gone", "deleted"));
+
+		expect(findTaskSessionChatId(tasks, file, "in-a")).toBe("a");
+		// Null names the shared session, which also holds the conversation from before chats existed.
+		expect(findTaskSessionChatId(tasks, file, "in-shared")).toBeNull();
+		expect(findTaskSessionChatId(tasks, file, "old")).toBeNull();
+		expect(findTaskSessionChatId(tasks, file, "gone")).toBeNull();
 	});
 });

@@ -109,6 +109,16 @@ export function assignTasksToChat(
 	return { board: { ...next, columns }, file: chats };
 }
 
+/**
+ * The chat in the session id of the agent a task belongs to. Null is the shared session, which holds
+ * the conversation from before chats had their own, so tasks without a known chat belong to it.
+ */
+export function findTaskSessionChatId(board: RuntimeBoardData, file: KanbanChatsFile, taskId: string): string | null {
+	const card = board.columns.flatMap((column) => column.cards).find((candidate) => candidate.id === taskId);
+	const chat = card?.chatId ? file.chats.find((candidate) => candidate.id === card.chatId) : undefined;
+	return chat && !chat.sharedSession ? chat.id : null;
+}
+
 export interface NextChat {
 	file: KanbanChatsFile;
 	/** The chat to save the conversation being left under; null when there is nothing to save. */
