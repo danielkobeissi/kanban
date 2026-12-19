@@ -3,6 +3,7 @@
 // flow through this boundary so the rest of Kanban stays decoupled from the
 // SDK package layout.
 
+import { readdir } from "node:fs/promises";
 import {
 	type AgentEvent,
 	type BasicLogger,
@@ -25,6 +26,7 @@ import {
 } from "@clinebot/core";
 import type { AgentTool } from "@clinebot/shared";
 import { getDefaultShell, getShellArgs } from "@clinebot/shared";
+import { resolveSessionDataDir } from "@clinebot/shared/storage";
 import { CLINE_BUILTIN_SLASH_COMMANDS } from "./cline-slash-commands";
 import { getCliTelemetryService } from "./cline-telemetry-service";
 
@@ -66,6 +68,19 @@ export async function createClineSdkSessionHost(): Promise<ClineSdkSessionHost> 
 		backendMode: "auto",
 		telemetry: getCliTelemetryService(),
 	});
+}
+
+/**
+ * Ids of the saved sessions, from their folders. The SDK lists sessions from a database that it
+ * cannot open on Node versions without node:sqlite (before 22), where its list misses saved ones.
+ */
+export async function listClineSdkSessionIdsOnDisk(): Promise<string[]> {
+	try {
+		const entries = await readdir(resolveSessionDataDir(), { withFileTypes: true });
+		return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+	} catch {
+		return [];
+	}
 }
 
 export function resolveClineSdkDataDir(): string {

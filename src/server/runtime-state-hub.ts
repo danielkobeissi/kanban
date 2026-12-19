@@ -392,34 +392,13 @@ export function createRuntimeStateHub(deps: CreateRuntimeStateHubDependencies): 
 			}
 
 			/*
-				Connection setup for workspace-scoped runtime streams is intentionally split into two phases.
+				The snapshot does not wait for the workspace metadata: that takes several git commands per
+				task, and nothing is shown until the snapshot arrives. Until the first refresh is done the
+				metadata in it is null, and a "workspace_metadata_updated" message follows.
 
-				We need the initial snapshot to already contain the first workspace metadata payload, but we do not want
-				the client to receive a separate "workspace_metadata_updated" event before that snapshot arrives.
-
-				That race can happen if we register the websocket in runtimeStateClientsByWorkspaceId first and then call
-				workspaceMetadataMonitor.connectWorkspace(...). connectWorkspace() performs an immediate refresh, and that
-				refresh may broadcast "workspace_metadata_updated" to every currently registered workspace client. In that
-				old ordering, a newly connected client could observe:
-
-				1. workspace_metadata_updated
-				2. snapshot
-
-				which makes the initial load look wrong and forces the UI to process the same logical data twice in the
-				opposite order from what readers expect.
-
-				To avoid that, we:
-
-				1. add the socket only to the global runtimeStateClients set so project-wide broadcasts still work
-				2. build workspace state and connect the metadata monitor to get the initial metadata snapshot
-				3. send the combined "snapshot" message
-				4. only then register the socket in runtimeStateClientsByWorkspaceId so future incremental
-				   workspace_metadata_updated events can flow normally
-
-				The extra readyState checks and monitor cleanup below are paired with this delayed registration. If the
-				socket closes while we are still assembling or sending the initial snapshot, we must disconnect the
-				temporary metadata monitor subscription before returning, otherwise we would leave behind subscriber count
-				state for a client that never finished the handshake.
+				A client must never get that message before its snapshot, nor miss it. So connecting the
+				monitor, sending the snapshot and registering the socket in runtimeStateClientsByWorkspaceId
+				happen in one go, with no await in between.
 			*/
 			runtimeStateClients.add(client);
 			let monitorWorkspaceId: string | null = null;
@@ -438,7 +417,7 @@ export function createRuntimeStateHub(deps: CreateRuntimeStateHubDependencies): 
 						deps.workspaceRegistry.buildProjectsPayload(workspace.workspaceId),
 						deps.workspaceRegistry.buildWorkspaceStateSnapshot(workspace.workspaceId, workspace.workspacePath),
 					]);
-					workspaceMetadata = await workspaceMetadataMonitor.connectWorkspace({
+					workspaceMetadata = workspaceMetadataMonitor.connectWorkspace({
 						workspaceId: workspace.workspaceId,
 						workspacePath: workspace.workspacePath,
 						board: workspaceState.board,

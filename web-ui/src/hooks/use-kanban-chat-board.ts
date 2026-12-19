@@ -1,5 +1,5 @@
 import { EARLIER_TASKS_CHAT_ID } from "@runtime-task-state";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { showAppToast } from "@/components/app-toaster";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
@@ -38,6 +38,10 @@ export function useKanbanChatBoard({
 	chatClearedVersion: number;
 }): KanbanChatBoard {
 	const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
+	// The chat being switched to: shown as the current one while the runtime saves the choice.
+	const [activatingChatId, setActivatingChatId] = useState<string | null>(null);
+	const activationIdRef = useRef(0);
+	const activationQueueRef = useRef<Promise<void>>(Promise.resolve());
 	const queryFn = useCallback(async () => {
 		const response = await getRuntimeTrpcClient(workspaceId ?? "").workspace.getKanbanChats.query();
 		return { workspaceId, chats: response.chats };
@@ -45,18 +49,31 @@ export function useKanbanChatBoard({
 	const { data, refetch } = useTrpcQuery({ enabled: workspaceId !== null, queryFn, retainDataOnError: true });
 	const refreshChats = useCallback(() => void refetch(), [refetch]);
 
+	const endActivation = useCallback(() => {
+		activationIdRef.current += 1;
+		setActivatingChatId(null);
+	}, []);
+
 	useEffect(() => {
 		setSelectedChatId(null);
-	}, [workspaceId]);
+		endActivation();
+	}, [endActivation, workspaceId]);
 
 	useEffect(() => {
 		if (chatClearedVersion > 0) {
 			setSelectedChatId(null);
+			endActivation();
 			refreshChats();
 		}
-	}, [chatClearedVersion, refreshChats]);
+	}, [chatClearedVersion, endActivation, refreshChats]);
 
-	const chats = data && data.workspaceId === workspaceId ? data.chats : null;
+	const savedChats = data && data.workspaceId === workspaceId ? data.chats : null;
+	const chats = useMemo(() => {
+		if (!savedChats?.some((chat) => chat.id === activatingChatId)) {
+			return savedChats;
+		}
+		return savedChats.map((chat) => ({ ...chat, isActive: chat.id === activatingChatId }));
+	}, [activatingChatId, savedChats]);
 	const activeChat = chats?.find((chat) => chat.isActive) ?? null;
 	const viewedChat = chats?.find((chat) => chat.id === selectedChatId) ?? activeChat;
 	const viewedChatId = viewedChat?.id ?? null;
@@ -72,16 +89,31 @@ export function useKanbanChatBoard({
 				setSelectedChatId(chatId);
 				return;
 			}
+			const activationId = activationIdRef.current + 1;
+			activationIdRef.current = activationId;
 			setSelectedChatId(null);
-			void getRuntimeTrpcClient(workspaceId)
-				.workspace.activateKanbanChat.mutate({ chatId })
-				.then(refreshChats)
-				.catch((error: unknown) => {
+			setActivatingChatId(chatId);
+			// One at a time, so that the chat picked last is the one the runtime ends on.
+			activationQueueRef.current = activationQueueRef.current.then(async () => {
+				if (activationIdRef.current !== activationId) {
+					return;
+				}
+				try {
+					await getRuntimeTrpcClient(workspaceId).workspace.activateKanbanChat.mutate({ chatId });
+				} catch (error) {
 					const message = error instanceof Error ? error.message : String(error);
 					showAppToast({ intent: "danger", message: `Could not open the chat: ${message}` });
-				});
+				}
+				if (activationIdRef.current !== activationId) {
+					return;
+				}
+				await refetch();
+				if (activationIdRef.current === activationId) {
+					setActivatingChatId(null);
+				}
+			});
 		},
-		[refreshChats, workspaceId],
+		[refetch, workspaceId],
 	);
 
 	const visibleTaskIds = useMemo(() => {

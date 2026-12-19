@@ -9,9 +9,11 @@ import type {
 } from "../core/api-contract";
 import { redactKnownSecretsInBuffer } from "../indications/secret-leak-registry";
 import {
+	hasGitEntry,
 	listWorkspaceIndexEntries,
 	loadWorkspaceBoardById,
 	loadWorkspaceContext,
+	loadWorkspaceSessionsById,
 	loadWorkspaceState,
 	type RuntimeWorkspaceIndexEntry,
 	removeWorkspaceIndexEntry,
@@ -28,7 +30,7 @@ export interface CreateWorkspaceRegistryDependencies {
 	cwd: string;
 	loadGlobalRuntimeConfig: () => Promise<RuntimeConfigState>;
 	loadRuntimeConfig: (cwd: string) => Promise<RuntimeConfigState>;
-	hasGitRepository: (path: string) => boolean;
+	hasGitRepository: (path: string) => Promise<boolean>;
 	pathIsDirectory: (path: string) => Promise<boolean>;
 	onTerminalManagerReady?: (workspaceId: string, manager: TerminalSessionManager) => void;
 }
@@ -188,7 +190,7 @@ function toProjectSummary(project: {
 }
 
 export async function createWorkspaceRegistry(deps: CreateWorkspaceRegistryDependencies): Promise<WorkspaceRegistry> {
-	const launchedFromGitRepo = deps.hasGitRepository(deps.cwd);
+	const launchedFromGitRepo = await deps.hasGitRepository(deps.cwd);
 	const initialWorkspace = launchedFromGitRepo ? await loadWorkspaceContext(deps.cwd) : null;
 	let indexedWorkspace: RuntimeWorkspaceIndexEntry | null = null;
 	if (!initialWorkspace) {
@@ -241,8 +243,7 @@ export async function createWorkspaceRegistry(deps: CreateWorkspaceRegistryDepen
 		const loading = (async () => {
 			const manager = new TerminalSessionManager({ redactOutput: redactKnownSecretsInBuffer });
 			try {
-				const existingWorkspace = await loadWorkspaceState(repoPath);
-				manager.hydrateFromRecord(existingWorkspace.sessions);
+				manager.hydrateFromRecord(await loadWorkspaceSessionsById(workspaceId));
 			} catch {
 				// Workspace state will be created on demand.
 			}
@@ -377,24 +378,37 @@ export async function createWorkspaceRegistry(deps: CreateWorkspaceRegistryDepen
 		};
 	};
 
+	/** Why a project can no longer be opened; null when it can. */
+	const findProjectRemovalMessage = async (repoPath: string): Promise<string | null> => {
+		// Almost always true, and it saves a git process per project on every project switch.
+		if (await hasGitEntry(repoPath)) {
+			return null;
+		}
+		if (!(await deps.pathIsDirectory(repoPath))) {
+			return `Project no longer exists on disk and was removed: ${repoPath}`;
+		}
+		if (!(await deps.hasGitRepository(repoPath))) {
+			return `Project is not a git repository and was removed: ${repoPath}`;
+		}
+		return null;
+	};
+
 	const resolveWorkspaceForStream = async (
 		requestedWorkspaceId: string | null,
 		options?: {
 			onRemovedWorkspace?: (workspace: RemovedWorkspaceNotice) => void;
 		},
 	): Promise<ResolvedWorkspaceStreamTarget> => {
-		const allProjects = await listWorkspaceIndexEntries();
+		const allProjects = await Promise.all(
+			(await listWorkspaceIndexEntries()).map(async (project) => ({
+				project,
+				removalMessage: await findProjectRemovalMessage(project.repoPath),
+			})),
+		);
 		const existingProjects: RuntimeWorkspaceIndexEntry[] = [];
 		const removedProjects: RuntimeWorkspaceIndexEntry[] = [];
 
-		for (const project of allProjects) {
-			let removalMessage: string | null = null;
-			if (!(await deps.pathIsDirectory(project.repoPath))) {
-				removalMessage = `Project no longer exists on disk and was removed: ${project.repoPath}`;
-			} else if (!deps.hasGitRepository(project.repoPath)) {
-				removalMessage = `Project is not a git repository and was removed: ${project.repoPath}`;
-			}
-
+		for (const { project, removalMessage } of allProjects) {
 			if (!removalMessage) {
 				existingProjects.push(project);
 				continue;

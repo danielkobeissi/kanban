@@ -63,4 +63,21 @@ describe("clampTextWithInlineSuffix", () => {
 			isTruncated: true,
 		});
 	});
+
+	it("measures only the start of a long prompt", () => {
+		let measuredCharacters = 0;
+		const clamped = clampTextWithInlineSuffix("word ".repeat(4_000), {
+			maxWidthPx: 40,
+			maxLines: 3,
+			suffix: "… See more",
+			measureText: (value) => {
+				measuredCharacters += value.length;
+				return value.length;
+			},
+		});
+		expect(clamped.isTruncated).toBe(true);
+		expect(clamped.text.length).toBeGreaterThan(80);
+		expect(clamped.text.length).toBeLessThanOrEqual(120);
+		expect(measuredCharacters).toBeLessThan(20_000);
+	});
 });

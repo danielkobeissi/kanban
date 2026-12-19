@@ -31,6 +31,7 @@ interface WorkspaceMetadataEntry {
 	subscriberCount: number;
 	pollTimer: NodeJS.Timeout | null;
 	refreshPromise: Promise<RuntimeWorkspaceMetadata> | null;
+	hasLoaded: boolean;
 	homeGit: CachedHomeGitMetadata;
 	taskMetadataByTaskId: Map<string, CachedTaskWorkspaceMetadata>;
 }
@@ -40,11 +41,15 @@ export interface CreateWorkspaceMetadataMonitorDependencies {
 }
 
 export interface WorkspaceMetadataMonitor {
+	/**
+	 * Starts watching a project for one more client. Returns what is known now, null when nothing has
+	 * been read yet: reading it takes several git commands per task, which onMetadataUpdated reports.
+	 */
 	connectWorkspace: (input: {
 		workspaceId: string;
 		workspacePath: string;
 		board: RuntimeBoardData;
-	}) => Promise<RuntimeWorkspaceMetadata>;
+	}) => RuntimeWorkspaceMetadata | null;
 	updateWorkspaceState: (input: {
 		workspaceId: string;
 		workspacePath: string;
@@ -143,6 +148,7 @@ function createWorkspaceEntry(workspacePath: string): WorkspaceMetadataEntry {
 		subscriberCount: 0,
 		pollTimer: null,
 		refreshPromise: null,
+		hasLoaded: false,
 		homeGit: {
 			summary: null,
 			stateToken: null,
@@ -308,7 +314,9 @@ export function createWorkspaceMetadataMonitor(
 			);
 
 			const nextSnapshot = buildWorkspaceMetadataSnapshot(entry);
-			if (!areWorkspaceMetadataEqual(previousSnapshot, nextSnapshot)) {
+			const isFirstLoad = !entry.hasLoaded;
+			entry.hasLoaded = true;
+			if (isFirstLoad || !areWorkspaceMetadataEqual(previousSnapshot, nextSnapshot)) {
 				deps.onMetadataUpdated(workspaceId, nextSnapshot);
 			}
 			return nextSnapshot;
@@ -320,6 +328,12 @@ export function createWorkspaceMetadataMonitor(
 		});
 
 		return await entry.refreshPromise;
+	};
+
+	const refreshInBackground = (workspaceId: string) => {
+		refreshWorkspace(workspaceId).catch(() => {
+			// The next poll tries again.
+		});
 	};
 
 	const updateWorkspaceEntry = (input: {
@@ -339,18 +353,19 @@ export function createWorkspaceMetadataMonitor(
 			return;
 		}
 		const timer = setInterval(() => {
-			void refreshWorkspace(workspaceId);
+			refreshInBackground(workspaceId);
 		}, WORKSPACE_METADATA_POLL_INTERVAL_MS);
 		timer.unref();
 		entry.pollTimer = timer;
 	};
 
 	return {
-		connectWorkspace: async ({ workspaceId, workspacePath, board }) => {
+		connectWorkspace: ({ workspaceId, workspacePath, board }) => {
 			const entry = updateWorkspaceEntry({ workspaceId, workspacePath, board });
 			entry.subscriberCount += 1;
 			ensureWorkspaceTimer(workspaceId, entry);
-			return await refreshWorkspace(workspaceId);
+			refreshInBackground(workspaceId);
+			return entry.hasLoaded ? buildWorkspaceMetadataSnapshot(entry) : null;
 		},
 		updateWorkspaceState: async ({ workspaceId, workspacePath, board }) => {
 			const entry = updateWorkspaceEntry({ workspaceId, workspacePath, board });

@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import type { RuntimeBoardData, RuntimeTaskSessionSummary } from "../../src/core/api-contract";
 import type { WorkspaceStateConflictError } from "../../src/state/workspace-state";
 import {
+	activateKanbanChat,
 	getWorkspacesRootPath,
 	listWorkspaceIndexEntries,
 	loadKanbanChatMessages,
@@ -99,6 +100,28 @@ function initGitRepository(path: string): void {
 }
 
 describe.sequential("workspace-state integration", () => {
+	it("switches chats in a known project without git", async () => {
+		await withTemporaryHome(async () => {
+			const { path: workspacePath, cleanup } = createTempDir("kanban-chats-without-git-");
+			const previousPath = process.env.PATH;
+			try {
+				initGitRepository(workspacePath);
+				const [first] = await loadKanbanChats(workspacePath);
+				await startKanbanChat(workspacePath, [{ role: "user", content: "Hello", createdAt: 1 }]);
+
+				// Each git command takes over 100 ms on Windows, and switching used to run several.
+				process.env.PATH = "";
+				await activateKanbanChat(workspacePath, first?.id ?? "");
+				const chats = await loadKanbanChats(workspacePath);
+				expect(chats.find((chat) => chat.isActive)?.id).toBe(first?.id);
+				expect(await loadKanbanChatMessages(workspacePath, first?.id ?? "")).toHaveLength(1);
+			} finally {
+				process.env.PATH = previousPath;
+				cleanup();
+			}
+		});
+	});
+
 	it("persists revision numbers and rejects stale writes", async () => {
 		await withTemporaryHome(async () => {
 			const { path: sandboxRoot, cleanup } = createTempDir("kanban-workspace-");
