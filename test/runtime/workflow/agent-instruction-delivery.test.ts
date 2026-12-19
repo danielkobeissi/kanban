@@ -71,6 +71,29 @@ describe("createAgentInstructionDelivery", () => {
 	});
 });
 
+describe("Kanban Agent instructions for a task whose chat was deleted", () => {
+	it("sends them to no other chat and opens none", async () => {
+		const sendTaskSessionInput = vi.fn();
+		const resumeKanbanAgent = vi.fn(async () => true);
+		const deliver = createAgentInstructionDelivery({
+			getTerminalManager: async () => ({ listSummaries: () => [], writeInput: vi.fn() }) as never,
+			getClineService: async () =>
+				({
+					listSummaries: () => [summary({ taskId: "__home_agent__:workspace-1:cline", pid: null })],
+					sendTaskSessionInput,
+				}) as never,
+			getTaskChatId: async () => undefined,
+			resumeKanbanAgent,
+		});
+
+		const result = await deliver(scope, { target: "kanban_agent", taskId: "t1", text: "merge it" });
+
+		expect(result).toEqual({ delivered: false, reason: "the task's chat was deleted" });
+		expect(sendTaskSessionInput).not.toHaveBeenCalled();
+		expect(resumeKanbanAgent).not.toHaveBeenCalled();
+	});
+});
+
 describe("Kanban Agent instructions with several chats", () => {
 	const ownerId = "__home_agent__:workspace-1:chat-owner:cline";
 	const otherId = "__home_agent__:workspace-1:chat-other:cline";

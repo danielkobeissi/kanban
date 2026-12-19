@@ -8,6 +8,8 @@ import type { BoardData } from "@/types";
 
 const getKanbanChatsMock = vi.hoisted(() => vi.fn());
 const activateKanbanChatMock = vi.hoisted(() => vi.fn());
+const renameKanbanChatMock = vi.hoisted(() => vi.fn());
+const deleteKanbanChatMock = vi.hoisted(() => vi.fn());
 const showAppToastMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/runtime/trpc-client", () => ({
@@ -15,6 +17,8 @@ vi.mock("@/runtime/trpc-client", () => ({
 		workspace: {
 			getKanbanChats: { query: getKanbanChatsMock },
 			activateKanbanChat: { mutate: activateKanbanChatMock },
+			renameKanbanChat: { mutate: renameKanbanChatMock },
+			deleteKanbanChat: { mutate: deleteKanbanChatMock },
 		},
 	}),
 }));
@@ -134,5 +138,51 @@ describe("useKanbanChatBoard", () => {
 		expect(pendingActivations.map((activation) => activation.chatId)).toEqual(["b", "c"]);
 		expect(savedChatId).toBe("c");
 		expect(latest?.activeChat?.id).toBe("c");
+	});
+
+	it("shows a chat's new name once it is saved", async () => {
+		renameKanbanChatMock.mockReset().mockImplementation(async ({ title }: { title: string }) => {
+			getKanbanChatsMock.mockResolvedValue({ chats: [{ ...createChat("a", true), title }] });
+		});
+
+		let isRenamed: boolean | undefined;
+		await act(async () => {
+			isRenamed = await latest?.renameChat("a", "Login work");
+		});
+
+		expect(isRenamed).toBe(true);
+		expect(renameKanbanChatMock).toHaveBeenCalledWith({ chatId: "a", title: "Login work" });
+		expect(latest?.activeChat?.title).toBe("Login work");
+	});
+
+	it("shows the chat that replaces the current one when that is deleted", async () => {
+		deleteKanbanChatMock.mockReset().mockImplementation(async () => {
+			getKanbanChatsMock.mockResolvedValue({ chats: [createChat("new", true), createChat("b", false)] });
+		});
+
+		await act(async () => {
+			await latest?.deleteChat("a");
+		});
+
+		expect(deleteKanbanChatMock).toHaveBeenCalledWith({ chatId: "a" });
+		expect(latest?.viewedChat?.id).toBe("new");
+		expect(latest?.chats.map((chat) => chat.id)).toEqual(["new", "b"]);
+	});
+
+	it("says when a chat could not be renamed or deleted", async () => {
+		renameKanbanChatMock.mockReset().mockRejectedValue(new Error("offline"));
+		deleteKanbanChatMock.mockReset().mockRejectedValue(new Error("file in use"));
+
+		let results: Array<boolean | undefined> = [];
+		await act(async () => {
+			results = [await latest?.renameChat("a", "x"), await latest?.deleteChat("a")];
+		});
+
+		expect(results).toEqual([false, false]);
+		expect(showAppToastMock.mock.calls.map(([toast]) => toast.message)).toEqual([
+			"Could not rename the chat: offline",
+			"Could not delete the chat: file in use",
+		]);
+		expect(latest?.activeChat?.id).toBe("a");
 	});
 });

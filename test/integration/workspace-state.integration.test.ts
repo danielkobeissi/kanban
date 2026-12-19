@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -8,6 +8,7 @@ import type { RuntimeBoardData, RuntimeTaskSessionSummary } from "../../src/core
 import type { WorkspaceStateConflictError } from "../../src/state/workspace-state";
 import {
 	activateKanbanChat,
+	deleteKanbanChat,
 	getWorkspacesRootPath,
 	listWorkspaceIndexEntries,
 	loadKanbanChatMessages,
@@ -16,6 +17,7 @@ import {
 	loadWorkspaceContextById,
 	loadWorkspaceState,
 	removeWorkspaceIndexEntry,
+	renameKanbanChat,
 	saveWorkspaceState,
 	startKanbanChat,
 } from "../../src/state/workspace-state";
@@ -184,6 +186,32 @@ describe.sequential("workspace-state integration", () => {
 				expect(saved?.title).toBe("Add dark mode");
 				expect(await loadKanbanChatMessages(workspacePath, saved?.id ?? "")).toEqual(messages);
 				expect(await loadKanbanChatMessages(workspacePath, "../board")).toEqual([]);
+			} finally {
+				cleanup();
+			}
+		});
+	});
+
+	it("saves a chat's new name, and deletes its saved conversation with it", async () => {
+		await withTemporaryHome(async () => {
+			const { path: sandboxRoot, cleanup } = createTempDir("kanban-workspace-");
+			try {
+				const workspacePath = join(sandboxRoot, "project-a");
+				mkdirSync(workspacePath, { recursive: true });
+				initGitRepository(workspacePath);
+				await startKanbanChat(workspacePath, [{ role: "user", content: "Add dark mode", createdAt: 5 }]);
+				const { workspaceId } = await loadWorkspaceContext(workspacePath);
+				const chatId = (await loadKanbanChats(workspacePath)).find((chat) => chat.hasMessages)?.id ?? "";
+				const transcriptPath = join(getWorkspacesRootPath(), workspaceId, "chats", `${chatId}.json`);
+				expect(existsSync(transcriptPath)).toBe(true);
+
+				await renameKanbanChat(workspacePath, chatId, "Theme work");
+				expect((await loadKanbanChats(workspacePath)).find((chat) => chat.id === chatId)?.title).toBe("Theme work");
+
+				await deleteKanbanChat(workspacePath, "../board");
+				await deleteKanbanChat(workspacePath, chatId);
+				expect((await loadKanbanChats(workspacePath)).map((chat) => chat.id)).not.toContain(chatId);
+				expect(existsSync(transcriptPath)).toBe(false);
 			} finally {
 				cleanup();
 			}

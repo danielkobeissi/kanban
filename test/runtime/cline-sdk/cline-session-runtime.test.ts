@@ -848,6 +848,42 @@ describe("InMemoryClineSessionRuntime", () => {
 		expect(fakeHost.delete).not.toHaveBeenCalledWith("task-2-saved");
 	});
 
+	// Without node:sqlite (Node before 22) the SDK deletes nothing, and the conversation would stay.
+	it("removes the files of a session the SDK could not delete, and says when that fails too", async () => {
+		const fakeHost = {
+			start: vi.fn(async () => ({ sessionId: "unused", result: {} })),
+			send: vi.fn(async () => ({})),
+			stop: vi.fn(async () => {}),
+			abort: vi.fn(async () => {}),
+			delete: vi.fn(async (sessionId: string) => sessionId === "task-1-deleted"),
+			dispose: vi.fn(async () => {}),
+			get: vi.fn(async (sessionId: string) =>
+				createPersistedRecord({
+					sessionId,
+					status: "completed",
+					startedAt: "2026-03-17T10:00:00.000Z",
+					updatedAt: "2026-03-17T10:05:00.000Z",
+				}),
+			),
+			list: vi.fn(async () => []),
+			readMessages: vi.fn(async () => []),
+			subscribe: vi.fn(() => () => {}),
+		};
+		const removeSessionFromDisk = vi.fn(async (_sessionId: string) => {});
+		const runtime = createInMemoryClineSessionRuntime({
+			createSessionHost: async () => fakeHost,
+			createMcpRuntimeService: createNoopMcpRuntimeService,
+			listSessionIdsOnDisk: async () => ["task-1-deleted", "task-1-left", "task-2-left"],
+			removeSessionFromDisk,
+		});
+
+		await runtime.clearTaskSessions("task-1");
+		expect(removeSessionFromDisk.mock.calls).toEqual([["task-1-left"]]);
+
+		removeSessionFromDisk.mockRejectedValueOnce(new Error("file in use"));
+		await expect(runtime.clearTaskSessions("task-1")).rejects.toThrow("file in use");
+	});
+
 	it("rebinds a task id to the latest persisted SDK session before resuming sends", async () => {
 		const fakeHost = {
 			start: vi.fn(async (input: { config?: { sessionId?: string } }) => ({

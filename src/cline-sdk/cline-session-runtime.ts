@@ -24,6 +24,7 @@ import {
 	type ClineSdkUserInstructionService,
 	createClineSdkSessionHost,
 	listClineSdkSessionIdsOnDisk,
+	removeClineSdkSessionFromDisk,
 } from "./sdk-runtime-boundary";
 
 export { CLINE_MODEL_CATALOG_DEFAULTS } from "./sdk-provider-boundary";
@@ -119,6 +120,7 @@ export interface ClineSessionRuntime {
 	resumeTaskSession(taskId: string): Promise<ClinePersistedTaskSessionSnapshot | null>;
 	stopTaskSession(taskId: string): Promise<void>;
 	abortTaskSession(taskId: string): Promise<void>;
+	/** Rejects when a saved conversation could not be deleted. */
 	clearTaskSessions(taskId: string): Promise<void>;
 	getTaskSessionId(taskId: string): string | null;
 	getTaskProviderId(taskId: string): string | null;
@@ -132,6 +134,7 @@ export interface CreateInMemoryClineSessionRuntimeOptions {
 	createSessionHost?: () => Promise<ClineSessionHostBoundary>;
 	createMcpRuntimeService?: () => ClineMcpRuntimeService;
 	listSessionIdsOnDisk?: () => Promise<string[]>;
+	removeSessionFromDisk?: (sessionId: string) => Promise<void>;
 }
 
 // Best-effort: write the Kanban task title to the SDK session metadata so external session
@@ -156,6 +159,7 @@ export class InMemoryClineSessionRuntime implements ClineSessionRuntime {
 	private readonly createSessionHost: () => Promise<ClineSessionHostBoundary>;
 	private readonly clineMcpRuntimeService: ClineMcpRuntimeService;
 	private readonly listSessionIdsOnDisk: () => Promise<string[]>;
+	private readonly removeSessionFromDisk: (sessionId: string) => Promise<void>;
 	private readonly sessionIdByTaskId = new Map<string, string>();
 	private readonly taskIdBySessionId = new Map<string, string>();
 	private readonly lastStartRequestByTaskId = new Map<
@@ -170,6 +174,7 @@ export class InMemoryClineSessionRuntime implements ClineSessionRuntime {
 		this.onTaskEvent = options.onTaskEvent ?? null;
 		this.createSessionHost = options.createSessionHost ?? createClineSdkSessionHost;
 		this.listSessionIdsOnDisk = options.listSessionIdsOnDisk ?? listClineSdkSessionIdsOnDisk;
+		this.removeSessionFromDisk = options.removeSessionFromDisk ?? removeClineSdkSessionFromDisk;
 		const createMcpRuntimeService = options.createMcpRuntimeService ?? createClineMcpRuntimeService;
 		this.clineMcpRuntimeService = createMcpRuntimeService();
 	}
@@ -400,12 +405,20 @@ export class InMemoryClineSessionRuntime implements ClineSessionRuntime {
 			await sessionHost.abort(activeSessionId).catch(() => undefined);
 		}
 
+		const failures: unknown[] = [];
 		for (const sessionId of matchingSessionIds) {
-			await sessionHost.delete(sessionId).catch(() => false);
+			// Without node:sqlite (Node before 22) the SDK finds no session to delete and leaves its files.
+			const isDeleted = await sessionHost.delete(sessionId).catch(() => false);
+			if (!isDeleted) {
+				await this.removeSessionFromDisk(sessionId).catch((error: unknown) => failures.push(error));
+			}
 			this.taskIdBySessionId.delete(sessionId);
 		}
 		this.clearTaskSessionBinding(taskId);
 		await this.releaseTaskMcpToolBundle(taskId);
+		if (failures.length > 0) {
+			throw failures[0];
+		}
 	}
 
 	getTaskSessionId(taskId: string): string | null {

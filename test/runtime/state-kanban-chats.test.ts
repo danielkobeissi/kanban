@@ -1,15 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { RuntimeBoardCard, RuntimeBoardData } from "../../src/core/api-contract";
 import { formatQuotedReply } from "../../src/core/quoted-reply";
-import { EARLIER_TASKS_CHAT_ID } from "../../src/core/task-board-mutations";
+import { EARLIER_TASKS_CHAT_ID, KANBAN_CHAT_TITLE_MAX_LENGTH } from "../../src/core/task-board-mutations";
 import {
 	activateChat,
 	adoptSharedSession,
 	assignTasksToChat,
+	deleteChat,
 	EMPTY_KANBAN_CHATS,
 	findTaskSessionChatId,
 	listKanbanChats,
 	noteChatMessage,
+	renameChat,
 	startNextChat,
 } from "../../src/state/kanban-chats";
 
@@ -166,6 +168,88 @@ describe("kanban chats", () => {
 		// Null names the shared session, which also holds the conversation from before chats existed.
 		expect(findTaskSessionChatId(tasks, file, "in-shared")).toBeNull();
 		expect(findTaskSessionChatId(tasks, file, "old")).toBeNull();
-		expect(findTaskSessionChatId(tasks, file, "gone")).toBeNull();
+		// Its instructions must not enter another chat, and there is no chat of its own left.
+		expect(findTaskSessionChatId(tasks, file, "gone")).toBeUndefined();
+	});
+
+	it("leaves tasks from before chats without a session once the chat that kept it is deleted", () => {
+		const { file } = assignTasksToChat(board(), board(card("a")), EMPTY_KANBAN_CHATS, 10);
+		const tasks = board(card("old"), card("earlier", EARLIER_TASKS_CHAT_ID));
+		expect(findTaskSessionChatId(tasks, file, "earlier")).toBeNull();
+
+		const deleted = deleteChat(adoptSharedSession(file), file.activeChatId ?? "", 20);
+
+		expect(findTaskSessionChatId(tasks, deleted, "old")).toBeUndefined();
+		expect(findTaskSessionChatId(tasks, deleted, "earlier")).toBeUndefined();
+	});
+
+	it("keeps the name the user gave a chat, whatever is said in it later", () => {
+		const { file } = assignTasksToChat(board(), board(card("a")), EMPTY_KANBAN_CHATS, 10);
+		const chatId = file.activeChatId ?? "";
+
+		const renamed = renameChat(file, chatId, "  Login \n work  ");
+		expect(renamed.chats[0]?.title).toBe("Login work");
+
+		const used = noteChatMessage(renamed, chatId, "Build the login page");
+		const messages = [{ role: "user" as const, content: "Build the login page", createdAt: 5 }];
+		expect(startNextChat(board(), used, messages, 20).file.chats[0]?.title).toBe("Login work");
+	});
+
+	it("cuts a long name, and changes nothing for a blank name or an unknown chat", () => {
+		const { file } = assignTasksToChat(board(), board(card("a")), EMPTY_KANBAN_CHATS, 10);
+		const chatId = file.activeChatId ?? "";
+
+		expect(renameChat(file, chatId, "x".repeat(200)).chats[0]?.title).toHaveLength(KANBAN_CHAT_TITLE_MAX_LENGTH);
+		expect(renameChat(file, chatId, "   ")).toBe(file);
+		expect(renameChat(file, EARLIER_TASKS_CHAT_ID, "Old")).toBe(file);
+	});
+
+	it("keeps a named chat in the list, though nothing was said in it yet", () => {
+		const { file } = assignTasksToChat(board(), board(card("a")), EMPTY_KANBAN_CHATS, 10);
+		const named = renameChat(file, file.activeChatId ?? "", "Ideas");
+
+		const next = startNextChat(board(), named, [], 20).file;
+
+		expect(listKanbanChats(board(), next).map((chat) => chat.title)).toEqual([null, "Ideas"]);
+	});
+
+	it("deletes a past chat and keeps its tasks, under Earlier tasks", () => {
+		const first = assignTasksToChat(board(), board(card("a")), EMPTY_KANBAN_CHATS, 10);
+		const next = startNextChat(first.board, first.file, [], 20).file;
+
+		const deleted = deleteChat(next, first.file.activeChatId ?? "", 30);
+
+		expect(deleted.activeChatId).toBe(next.activeChatId);
+		expect(listKanbanChats(first.board, deleted).map((chat) => [chat.id, chat.tasks.map((task) => task.id)])).toEqual(
+			[
+				[next.activeChatId, []],
+				[EARLIER_TASKS_CHAT_ID, ["a"]],
+			],
+		);
+	});
+
+	it("opens a new, empty chat when the current one is deleted", () => {
+		const first = assignTasksToChat(board(), board(card("a")), EMPTY_KANBAN_CHATS, 10);
+		const second = noteChatMessage(startNextChat(first.board, first.file, [], 20).file, null, "x");
+
+		const deleted = deleteChat(second, second.activeChatId ?? "", 30);
+
+		expect(deleted.chats.map((chat) => chat.id)).toEqual([first.file.activeChatId, deleted.activeChatId]);
+		expect(deleted.activeChatId).not.toBe(second.activeChatId);
+		expect(deleted.chats.at(-1)?.title).toBeNull();
+	});
+
+	it("does not give the old shared session to the chat that replaces its own", () => {
+		const { file } = assignTasksToChat(board(), board(card("a")), EMPTY_KANBAN_CHATS, 10);
+
+		const deleted = deleteChat(file, file.activeChatId ?? "", 20);
+
+		expect(adoptSharedSession(deleted).chats.some((chat) => chat.sharedSession)).toBe(false);
+	});
+
+	it("deletes nothing for an unknown chat or the Earlier tasks entry", () => {
+		const { file } = assignTasksToChat(board(), board(card("a")), EMPTY_KANBAN_CHATS, 10);
+		expect(deleteChat(file, "made-up")).toBe(file);
+		expect(deleteChat(file, EARLIER_TASKS_CHAT_ID)).toBe(file);
 	});
 });

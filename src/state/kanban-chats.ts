@@ -3,7 +3,7 @@
 import { z } from "zod";
 import type { RuntimeBoardData, RuntimeKanbanChat, RuntimeKanbanChatMessage } from "../core/api-contract";
 import { parseQuotedReply } from "../core/quoted-reply";
-import { EARLIER_TASKS_CHAT_ID } from "../core/task-board-mutations";
+import { EARLIER_TASKS_CHAT_ID, KANBAN_CHAT_TITLE_MAX_LENGTH } from "../core/task-board-mutations";
 
 export const kanbanChatsFileSchema = z.object({
 	activeChatId: z.string().nullable(),
@@ -26,15 +26,13 @@ export type KanbanChatsFile = z.infer<typeof kanbanChatsFileSchema>;
 
 export const EMPTY_KANBAN_CHATS: KanbanChatsFile = { activeChatId: null, chats: [] };
 
-const MAX_CHAT_TITLE_LENGTH = 80;
-
 function createChatId(now: number): string {
 	return `chat-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 function toTitle(value: string | null | undefined): string | null {
 	const firstLine = value ? (parseQuotedReply(value).text.trim().split("\n")[0]?.trim() ?? "") : "";
-	return firstLine ? firstLine.slice(0, MAX_CHAT_TITLE_LENGTH) : null;
+	return firstLine ? firstLine.slice(0, KANBAN_CHAT_TITLE_MAX_LENGTH) : null;
 }
 
 /** Makes sure there is a current chat for the board and new tasks to belong to. */
@@ -64,6 +62,36 @@ export function activateChat(file: KanbanChatsFile, chatId: string): KanbanChats
 		return file;
 	}
 	return { ...file, activeChatId: chatId };
+}
+
+/** Gives a chat the name the user chose, which later messages do not replace. Blank names change nothing. */
+export function renameChat(file: KanbanChatsFile, chatId: string, name: string): KanbanChatsFile {
+	const title = name.replace(/\s+/g, " ").trim().slice(0, KANBAN_CHAT_TITLE_MAX_LENGTH).trim();
+	const target = file.chats.find((chat) => chat.id === chatId);
+	if (!target || !title || target.title === title) {
+		return file;
+	}
+	return { ...file, chats: file.chats.map((chat) => (chat === target ? { ...chat, title } : chat)) };
+}
+
+/**
+ * Forgets a chat. Its tasks stay on the board, listed under "Earlier tasks". Deleting the current
+ * chat opens a new, empty one.
+ */
+export function deleteChat(file: KanbanChatsFile, chatId: string, now: number = Date.now()): KanbanChatsFile {
+	if (!file.chats.some((chat) => chat.id === chatId)) {
+		return file;
+	}
+	return ensureActiveChat(
+		{
+			...file,
+			// The chat that replaces this one must not adopt its conversation.
+			sessionsPerChat: true,
+			activeChatId: file.activeChatId === chatId ? null : file.activeChatId,
+			chats: file.chats.filter((chat) => chat.id !== chatId),
+		},
+		now,
+	);
 }
 
 /** Records that a chat's agent was talked to, titling it after the first message. Null: the shared session. */
@@ -111,12 +139,21 @@ export function assignTasksToChat(
 
 /**
  * The chat in the session id of the agent a task belongs to. Null is the shared session, which holds
- * the conversation from before chats had their own, so tasks without a known chat belong to it.
+ * the conversation from before chats had their own, so tasks from before chats belong to it. Undefined
+ * when that chat was deleted.
  */
-export function findTaskSessionChatId(board: RuntimeBoardData, file: KanbanChatsFile, taskId: string): string | null {
+export function findTaskSessionChatId(
+	board: RuntimeBoardData,
+	file: KanbanChatsFile,
+	taskId: string,
+): string | null | undefined {
 	const card = board.columns.flatMap((column) => column.cards).find((candidate) => candidate.id === taskId);
-	const chat = card?.chatId ? file.chats.find((candidate) => candidate.id === card.chatId) : undefined;
-	return chat && !chat.sharedSession ? chat.id : null;
+	if (card?.chatId && card.chatId !== EARLIER_TASKS_CHAT_ID) {
+		const chat = file.chats.find((candidate) => candidate.id === card.chatId);
+		return chat?.sharedSession ? null : chat?.id;
+	}
+	const isSharedSessionDeleted = file.sessionsPerChat === true && !file.chats.some((chat) => chat.sharedSession);
+	return isSharedSessionDeleted ? undefined : null;
 }
 
 export interface NextChat {
@@ -127,7 +164,7 @@ export interface NextChat {
 
 /**
  * Makes a new chat the current one, naming the one being left after its first message. A current
- * chat with neither tasks nor a conversation is reused, so "New chat" twice leaves no empty entries.
+ * chat with no tasks, conversation or name is reused, so "New chat" twice leaves no empty entries.
  * `leftHasConversation`: the caller knows the agent was used, though no messages can be read.
  */
 export function startNextChat(
@@ -140,7 +177,8 @@ export function startNextChat(
 	const hasTasks = board.columns.some((column) => column.cards.some((card) => card.chatId === file.activeChatId));
 	const hasMessages = messages.length > 0;
 	const active = file.chats.find((chat) => chat.id === file.activeChatId);
-	if (file.activeChatId && !hasTasks && !hasMessages && !leftHasConversation && !active?.hasConversation) {
+	const isUsed = hasTasks || hasMessages || leftHasConversation || active?.hasConversation || active?.title;
+	if (file.activeChatId && !isUsed) {
 		return { file, transcriptChatId: null };
 	}
 	// A conversation that never created a task has no chat record yet.
@@ -219,6 +257,11 @@ export function listKanbanChats(board: RuntimeBoardData, file: KanbanChatsFile):
 	const sharedChatId = file.chats.find((chat) => chat.sharedSession)?.id;
 	return chats.filter(
 		(chat) =>
-			chat.id === sharedChatId || chat.isActive || chat.hasMessages || chat.hasConversation || chat.tasks.length > 0,
+			chat.id === sharedChatId ||
+			chat.title ||
+			chat.isActive ||
+			chat.hasMessages ||
+			chat.hasConversation ||
+			chat.tasks.length > 0,
 	);
 }

@@ -1,24 +1,28 @@
 import { TRPCError } from "@trpc/server";
 import type { ClineTaskSessionService } from "../cline-sdk/cline-task-session-service";
-import type {
-	RuntimeGitCheckoutResponse,
-	RuntimeGitDiscardResponse,
-	RuntimeGitSummaryResponse,
-	RuntimeGitSyncAction,
-	RuntimeGitSyncResponse,
-	RuntimeTaskCommitLandedResponse,
-	RuntimeTaskCommitResponse,
-	RuntimeTaskSessionSummary,
-	RuntimeTaskStateBeforeHooksResponse,
-	RuntimeWorkspaceChangesMode,
-	RuntimeWorkspaceFileSearchResponse,
-	RuntimeWorkspaceStateResponse,
+import {
+	type RuntimeAgentId,
+	type RuntimeGitCheckoutResponse,
+	type RuntimeGitDiscardResponse,
+	type RuntimeGitSummaryResponse,
+	type RuntimeGitSyncAction,
+	type RuntimeGitSyncResponse,
+	type RuntimeTaskCommitLandedResponse,
+	type RuntimeTaskCommitResponse,
+	type RuntimeTaskSessionSummary,
+	type RuntimeTaskStateBeforeHooksResponse,
+	type RuntimeWorkspaceChangesMode,
+	type RuntimeWorkspaceFileSearchResponse,
+	type RuntimeWorkspaceStateResponse,
+	runtimeAgentIdSchema,
 } from "../core/api-contract";
 import {
 	parseGitCheckoutRequest,
 	parseWorktreeDeleteRequest,
 	parseWorktreeEnsureRequest,
 } from "../core/api-validation";
+import { createHomeAgentSessionId } from "../core/home-agent-session";
+import { EARLIER_TASKS_CHAT_ID } from "../core/task-board-mutations";
 import { getIndicationApprovalRegistry } from "../indications/indication-approvals";
 import {
 	checkProjectIndicationSecret,
@@ -29,8 +33,10 @@ import {
 import { getRuntimeIndicationScheduler } from "../indications/runtime-indication-scheduler";
 import {
 	activateKanbanChat,
+	deleteKanbanChat,
 	loadKanbanChatMessages,
 	loadKanbanChats,
+	renameKanbanChat,
 	saveWorkspaceState,
 	startKanbanChat,
 	WorkspaceStateConflictError,
@@ -64,6 +70,7 @@ export interface CreateWorkspaceApiDependencies {
 	}) => Promise<ClineTaskSessionService>;
 	broadcastRuntimeWorkspaceStateUpdated: (workspaceId: string, workspacePath: string) => Promise<void> | void;
 	broadcastRuntimeProjectsUpdated: (preferredCurrentProjectId: string | null) => Promise<void> | void;
+	broadcastTaskChatCleared?: (workspaceId: string, taskId: string) => void;
 	buildWorkspaceStateSnapshot: (workspaceId: string, workspacePath: string) => Promise<RuntimeWorkspaceStateResponse>;
 	/** Runs the user's task state hooks; left out, no hooks run. */
 	taskStateHooks?: TaskStateHookService;
@@ -492,6 +499,34 @@ export function createWorkspaceApi(deps: CreateWorkspaceApiDependencies): Runtim
 		}),
 		activateKanbanChat: async (workspaceScope, input) => {
 			await activateKanbanChat(workspaceScope.workspacePath, input.chatId);
+			return { chats: await loadKanbanChats(workspaceScope.workspacePath) };
+		},
+		renameKanbanChat: async (workspaceScope, input) => {
+			await renameKanbanChat(workspaceScope.workspacePath, input.chatId, input.title);
+			return { chats: await loadKanbanChats(workspaceScope.workspacePath) };
+		},
+		deleteKanbanChat: async (workspaceScope, input) => {
+			const chats = await loadKanbanChats(workspaceScope.workspacePath);
+			const chat = chats.find((candidate) => candidate.id === input.chatId);
+			// "Earlier tasks" is no chat: having no session id there does not mean the shared session.
+			if (!chat || chat.id === EARLIER_TASKS_CHAT_ID) {
+				return { chats };
+			}
+			const toSessionId = (agentId: RuntimeAgentId) =>
+				createHomeAgentSessionId(workspaceScope.workspaceId, agentId, chat.sessionChatId ?? undefined);
+			const terminalManager = await deps.ensureTerminalManagerForWorkspace(
+				workspaceScope.workspaceId,
+				workspaceScope.workspacePath,
+			);
+			// The chat may have been used with several agents, when the selected one changed.
+			for (const agentId of runtimeAgentIdSchema.options) {
+				terminalManager.stopTaskSession(toSessionId(agentId));
+			}
+			// First, so that the chat stays listed, to try again, when its conversation cannot be deleted.
+			const clineTaskSessionService = await deps.getScopedClineTaskSessionService(workspaceScope);
+			await clineTaskSessionService.deleteTaskSession(toSessionId("cline"));
+			await deleteKanbanChat(workspaceScope.workspacePath, chat.id);
+			deps.broadcastTaskChatCleared?.(workspaceScope.workspaceId, toSessionId("cline"));
 			return { chats: await loadKanbanChats(workspaceScope.workspacePath) };
 		},
 		startKanbanChat: async (workspaceScope, input) => {

@@ -26,6 +26,7 @@ import {
 	activateChat,
 	adoptSharedSession,
 	assignTasksToChat,
+	deleteChat,
 	EMPTY_KANBAN_CHATS,
 	ensureActiveChat,
 	findTaskSessionChatId,
@@ -33,6 +34,7 @@ import {
 	kanbanChatsFileSchema,
 	listKanbanChats,
 	noteChatMessage,
+	renameChat,
 	startNextChat,
 } from "./kanban-chats";
 
@@ -378,7 +380,7 @@ export async function loadKanbanChats(cwd: string): Promise<RuntimeKanbanChat[]>
 }
 
 /** See `findTaskSessionChatId`. */
-export async function loadTaskSessionChatId(workspaceId: string, taskId: string): Promise<string | null> {
+export async function loadTaskSessionChatId(workspaceId: string, taskId: string): Promise<string | null | undefined> {
 	const [board, chats] = await Promise.all([readWorkspaceBoard(workspaceId), readKanbanChats(workspaceId)]);
 	return findTaskSessionChatId(board, chats, taskId);
 }
@@ -412,6 +414,25 @@ async function updateKanbanChats(workspaceId: string, update: (file: KanbanChats
 export async function activateKanbanChat(cwd: string, chatId: string): Promise<void> {
 	const workspaceId = await resolveWorkspaceId(cwd);
 	await updateKanbanChats(workspaceId, (file) => activateChat(file, chatId));
+}
+
+export async function renameKanbanChat(cwd: string, chatId: string, title: string): Promise<void> {
+	const workspaceId = await resolveWorkspaceId(cwd);
+	await updateKanbanChats(workspaceId, (file) => renameChat(file, chatId, title));
+}
+
+/** Deletes the chat and the conversation saved when it was left. Its agent session is the caller's. */
+export async function deleteKanbanChat(cwd: string, chatId: string): Promise<void> {
+	const workspaceId = await resolveWorkspaceId(cwd);
+	await lockedFileSystem.withLock(getWorkspaceDirectoryLockRequest(workspaceId), async () => {
+		const stored = await readKanbanChats(workspaceId);
+		const next = deleteChat(stored, chatId);
+		// Only a listed chat names a file, so a made-up id cannot reach other paths.
+		if (next !== stored) {
+			await rm(getKanbanChatTranscriptPath(workspaceId, chatId), { force: true });
+			await writeKanbanChats(workspaceId, next);
+		}
+	});
 }
 
 /** `chatId` is the one in the agent's session id; null for the shared session. */

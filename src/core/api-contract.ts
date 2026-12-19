@@ -1365,6 +1365,12 @@ export type RuntimeKanbanChat = z.infer<typeof runtimeKanbanChatSchema>;
 export const runtimeKanbanChatActivateRequestSchema = z.object({ chatId: z.string() });
 export type RuntimeKanbanChatActivateRequest = z.infer<typeof runtimeKanbanChatActivateRequestSchema>;
 
+export const runtimeKanbanChatRenameRequestSchema = z.object({ chatId: z.string(), title: z.string().trim().min(1) });
+export type RuntimeKanbanChatRenameRequest = z.infer<typeof runtimeKanbanChatRenameRequestSchema>;
+
+export const runtimeKanbanChatDeleteRequestSchema = z.object({ chatId: z.string() });
+export type RuntimeKanbanChatDeleteRequest = z.infer<typeof runtimeKanbanChatDeleteRequestSchema>;
+
 export const runtimeKanbanChatStartRequestSchema = z
 	.object({
 		/** The agent's conversation cannot be read (a terminal), so never reuse the current chat. */

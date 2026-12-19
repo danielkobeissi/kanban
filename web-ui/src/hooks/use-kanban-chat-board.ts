@@ -24,6 +24,10 @@ export interface KanbanChatBoard {
 	/** Null follows the current chat. */
 	selectChat: (chatId: string | null) => void;
 	refreshChats: () => void;
+	/** False when it failed, after telling the user. */
+	renameChat: (chatId: string, title: string) => Promise<boolean>;
+	/** Deleting the current chat opens a new one. False when it failed, after telling the user. */
+	deleteChat: (chatId: string) => Promise<boolean>;
 }
 
 /** Which Kanban Agent chat the board shows. */
@@ -54,7 +58,9 @@ export function useKanbanChatBoard({
 		setActivatingChatId(null);
 	}, []);
 
+	const workspaceIdRef = useRef(workspaceId);
 	useEffect(() => {
+		workspaceIdRef.current = workspaceId;
 		setSelectedChatId(null);
 		endActivation();
 	}, [endActivation, workspaceId]);
@@ -116,6 +122,44 @@ export function useKanbanChatBoard({
 		[refetch, workspaceId],
 	);
 
+	const changeChat = useCallback(
+		async (action: "rename" | "delete", request: (projectId: string) => Promise<unknown>) => {
+			if (!workspaceId) {
+				return false;
+			}
+			try {
+				await request(workspaceId);
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				showAppToast({ intent: "danger", message: `Could not ${action} the chat: ${message}` });
+				return false;
+			}
+			// Another project may have been opened meanwhile; its chats are not the ones to reload.
+			if (workspaceIdRef.current === workspaceId) {
+				await refetch();
+			}
+			return true;
+		},
+		[refetch, workspaceId],
+	);
+	const renameChat = useCallback(
+		async (chatId: string, title: string) =>
+			await changeChat(
+				"rename",
+				async (projectId) =>
+					await getRuntimeTrpcClient(projectId).workspace.renameKanbanChat.mutate({ chatId, title }),
+			),
+		[changeChat],
+	);
+	const deleteChat = useCallback(
+		async (chatId: string) =>
+			await changeChat(
+				"delete",
+				async (projectId) => await getRuntimeTrpcClient(projectId).workspace.deleteKanbanChat.mutate({ chatId }),
+			),
+		[changeChat],
+	);
+
 	const visibleTaskIds = useMemo(() => {
 		if (!viewedChatId) {
 			return null;
@@ -144,5 +188,7 @@ export function useKanbanChatBoard({
 		activeChat,
 		selectChat,
 		refreshChats,
+		renameChat,
+		deleteChat,
 	};
 }

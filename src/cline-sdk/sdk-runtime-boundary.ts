@@ -3,7 +3,8 @@
 // flow through this boundary so the rest of Kanban stays decoupled from the
 // SDK package layout.
 
-import { readdir } from "node:fs/promises";
+import { readdir, rm } from "node:fs/promises";
+import { join } from "node:path";
 import {
 	type AgentEvent,
 	type BasicLogger,
@@ -81,6 +82,12 @@ export async function listClineSdkSessionIdsOnDisk(): Promise<string[]> {
 	} catch {
 		return [];
 	}
+}
+
+/** Deletes a session by its folder, for the Node versions where the SDK cannot. `sessionId` must be one listed above. */
+export async function removeClineSdkSessionFromDisk(sessionId: string): Promise<void> {
+	// Windows refuses for a moment while the session that was just stopped still has a file open.
+	await rm(join(resolveSessionDataDir(), sessionId), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
 
 export function resolveClineSdkDataDir(): string {

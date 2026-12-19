@@ -94,6 +94,8 @@ export interface ClineTaskSessionService {
 	): Promise<RuntimeTaskSessionSummary | null>;
 	reloadTaskSession(taskId: string): Promise<RuntimeTaskSessionSummary | null>;
 	clearTaskSession(taskId: string): Promise<RuntimeTaskSessionSummary | null>;
+	/** Clears the session like `clearTaskSession`, but rejects when its saved conversation could not be deleted. */
+	deleteTaskSession(taskId: string): Promise<void>;
 	rebindPersistedTaskSession(taskId: string): Promise<RuntimeTaskSessionSummary | null>;
 	getSummary(taskId: string): RuntimeTaskSessionSummary | null;
 	listSummaries(): RuntimeTaskSessionSummary[];
@@ -758,11 +760,20 @@ export class InMemoryClineTaskSessionService implements ClineTaskSessionService 
 		}
 	}
 
+	async deleteTaskSession(taskId: string): Promise<void> {
+		await this.sessionRuntime.clearTaskSessions(taskId);
+		this.resetTaskEntry(taskId);
+	}
+
 	async clearTaskSession(taskId: string): Promise<RuntimeTaskSessionSummary | null> {
+		await this.sessionRuntime.clearTaskSessions(taskId).catch(() => undefined);
+		return this.resetTaskEntry(taskId);
+	}
+
+	private resetTaskEntry(taskId: string): RuntimeTaskSessionSummary | null {
 		const existingEntry = this.messageRepository.getTaskEntry(taskId);
 		this.pendingTurnCancelTaskIds.delete(taskId);
 		this.providerIdByTaskId.delete(taskId);
-		await this.sessionRuntime.clearTaskSessions(taskId).catch(() => undefined);
 		this.messageRepository.clearHydratedTaskMessages(taskId);
 		if (!existingEntry) {
 			return null;

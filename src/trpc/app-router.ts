@@ -61,8 +61,10 @@ import type {
 	RuntimeIndicationSecretCheckRequest,
 	RuntimeIndicationSecretCheckResponse,
 	RuntimeKanbanChatActivateRequest,
+	RuntimeKanbanChatDeleteRequest,
 	RuntimeKanbanChatMessagesRequest,
 	RuntimeKanbanChatMessagesResponse,
+	RuntimeKanbanChatRenameRequest,
 	RuntimeKanbanChatStartRequest,
 	RuntimeKanbanChatsResponse,
 	RuntimeOpenFileRequest,
@@ -176,8 +178,10 @@ import {
 	runtimeIndicationSecretCheckRequestSchema,
 	runtimeIndicationSecretCheckResponseSchema,
 	runtimeKanbanChatActivateRequestSchema,
+	runtimeKanbanChatDeleteRequestSchema,
 	runtimeKanbanChatMessagesRequestSchema,
 	runtimeKanbanChatMessagesResponseSchema,
+	runtimeKanbanChatRenameRequestSchema,
 	runtimeKanbanChatStartRequestSchema,
 	runtimeKanbanChatsResponseSchema,
 	runtimeOpenFileRequestSchema,
@@ -360,6 +364,14 @@ export interface RuntimeTrpcContext {
 		activateKanbanChat: (
 			scope: RuntimeTrpcWorkspaceScope,
 			input: RuntimeKanbanChatActivateRequest,
+		) => Promise<RuntimeKanbanChatsResponse>;
+		renameKanbanChat: (
+			scope: RuntimeTrpcWorkspaceScope,
+			input: RuntimeKanbanChatRenameRequest,
+		) => Promise<RuntimeKanbanChatsResponse>;
+		deleteKanbanChat: (
+			scope: RuntimeTrpcWorkspaceScope,
+			input: RuntimeKanbanChatDeleteRequest,
 		) => Promise<RuntimeKanbanChatsResponse>;
 		startKanbanChat: (
 			scope: RuntimeTrpcWorkspaceScope,
@@ -831,6 +843,18 @@ export const runtimeAppRouter = t.router({
 			.output(runtimeKanbanChatsResponseSchema)
 			.mutation(async ({ ctx, input }) => {
 				return await ctx.workspaceApi.activateKanbanChat(ctx.workspaceScope, input);
+			}),
+		renameKanbanChat: workspaceProcedure
+			.input(runtimeKanbanChatRenameRequestSchema)
+			.output(runtimeKanbanChatsResponseSchema)
+			.mutation(async ({ ctx, input }) => {
+				return await ctx.workspaceApi.renameKanbanChat(ctx.workspaceScope, input);
+			}),
+		deleteKanbanChat: workspaceProcedure
+			.input(runtimeKanbanChatDeleteRequestSchema)
+			.output(runtimeKanbanChatsResponseSchema)
+			.mutation(async ({ ctx, input }) => {
+				return await ctx.workspaceApi.deleteKanbanChat(ctx.workspaceScope, input);
 			}),
 		startKanbanChat: workspaceProcedure
 			.input(runtimeKanbanChatStartRequestSchema)

@@ -17,8 +17,8 @@ const STARTING_RETRY_ATTEMPTS = 40;
 export interface AgentInstructionDeliveryDependencies {
 	getTerminalManager: (scope: TaskStateHookScope) => Promise<TerminalSessionManager>;
 	getClineService: (scope: TaskStateHookScope) => Promise<ClineTaskSessionService>;
-	/** The chat in the session id of the task's Kanban Agent; null for the shared session. */
-	getTaskChatId: (scope: TaskStateHookScope, taskId: string) => Promise<string | null>;
+	/** The chat in the session id of the task's Kanban Agent; null for the shared session, undefined when deleted. */
+	getTaskChatId: (scope: TaskStateHookScope, taskId: string) => Promise<string | null | undefined>;
 	/**
 	 * Continues a chat that has no session (Kanban restarted since it was used) with `text`. False when
 	 * the selected agent cannot be resumed this way.
@@ -122,6 +122,9 @@ export function createAgentInstructionDelivery(deps: AgentInstructionDeliveryDep
 			return await deliver(scope, input, null);
 		}
 		const chatId = await deps.getTaskChatId(scope, input.taskId);
+		if (chatId === undefined) {
+			return { delivered: false, reason: "the task's chat was deleted" };
+		}
 		const key = `${scope.workspaceId}:${chatId ?? ""}`;
 		const run = (queueByChat.get(key) ?? Promise.resolve())
 			.catch(() => undefined)
