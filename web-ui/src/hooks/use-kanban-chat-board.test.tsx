@@ -52,8 +52,8 @@ describe("useKanbanChatBoard", () => {
 	let savedChatId: string;
 	let pendingActivations: Array<{ chatId: string; finish: (error?: Error) => void }>;
 
-	function Harness(): null {
-		const chatBoard = useKanbanChatBoard({ workspaceId: "project", board: BOARD, chatClearedVersion: 0 });
+	function Harness({ board = BOARD }: { board?: BoardData }): null {
+		const chatBoard = useKanbanChatBoard({ workspaceId: "project", board, chatClearedVersion: 0 });
 		useEffect(() => {
 			latest = chatBoard;
 		});
@@ -158,6 +158,32 @@ describe("useKanbanChatBoard", () => {
 		expect(isRenamed).toBe(true);
 		expect(renameKanbanChatMock).toHaveBeenCalledWith({ chatId: "a", title: "Login work" });
 		expect(latest?.activeChat?.title).toBe("Login work");
+	});
+
+	it("names an untitled chat after its first task as soon as the board has it", async () => {
+		getKanbanChatsMock.mockResolvedValue({ chats: [{ ...createChat("a", true), title: null }] });
+		await act(async () => latest?.refreshChats());
+		expect(latest?.activeChat?.title).toBeNull();
+
+		const createCard = (id: string, title: string, createdAt: number, chatId: string) => ({
+			id,
+			title,
+			prompt: title,
+			startInPlanMode: false,
+			baseRef: "main",
+			chatId,
+			createdAt,
+			updatedAt: createdAt,
+		});
+		const cards = [
+			createCard("2", "Second task", 2, "a"),
+			createCard("1", "First task\nwith details", 1, "a"),
+			createCard("0", "Another chat's task", 0, "b"),
+		];
+		const board: BoardData = { columns: [{ id: "backlog", title: "Backlog", cards }], dependencies: [] };
+		await act(async () => root.render(<Harness board={board} />));
+
+		expect(latest?.activeChat?.title).toBe("First task");
 	});
 
 	it("shows the chat that replaces the current one when that is deleted", async () => {

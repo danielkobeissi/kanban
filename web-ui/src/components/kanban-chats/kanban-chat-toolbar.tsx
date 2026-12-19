@@ -22,6 +22,8 @@ export function KanbanChatToolbar({
 	const runningElsewhere = Object.entries(chatStates).filter(
 		([chatId, state]) => state === "running" && chatId !== chatBoard.activeChat?.id,
 	).length;
+	// The agent's chat, also while the board shows another one's tasks. Unknown until the chats are loaded.
+	const title = chatBoard.activeChat ? (chatBoard.activeChat.title ?? "New chat") : null;
 	const [isHistoryOpen, setHistoryOpen] = useState(false);
 	const [isStarting, setStarting] = useState(false);
 
@@ -43,7 +45,12 @@ export function KanbanChatToolbar({
 	};
 
 	return (
-		<div className="flex shrink-0 items-center justify-end gap-1">
+		<div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+			{title ? (
+				<h2 className="min-w-0 grow basis-56 truncate px-1 text-[13px] font-medium text-text-primary" title={title}>
+					{title}
+				</h2>
+			) : null}
 			<Button variant="ghost" size="sm" icon={<History size={14} />} onClick={() => setHistoryOpen(true)}>
 				{runningElsewhere > 0 ? `History (${runningElsewhere})` : "History"}
 			</Button>

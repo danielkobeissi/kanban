@@ -5,7 +5,7 @@ import { showAppToast } from "@/components/app-toaster";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
 import type { RuntimeKanbanChat, RuntimeKanbanChatGroup, RuntimeKanbanChatGroupColor } from "@/runtime/types";
 import { useTrpcQuery } from "@/runtime/use-trpc-query";
-import { filterBoard, isCardInChat } from "@/state/kanban-chat-view";
+import { filterBoard, getTitleFromFirstTask, isCardInChat } from "@/state/kanban-chat-view";
 import type { BoardData } from "@/types";
 
 export interface KanbanChatBoard {
@@ -85,11 +85,13 @@ export function useKanbanChatBoard({
 	const history = data && data.workspaceId === workspaceId ? data : null;
 	const savedChats = history?.chats ?? null;
 	const chats = useMemo(() => {
-		if (!savedChats?.some((chat) => chat.id === activatingChatId)) {
-			return savedChats;
-		}
-		return savedChats.map((chat) => ({ ...chat, isActive: chat.id === activatingChatId }));
-	}, [activatingChatId, savedChats]);
+		const isActivating = savedChats?.some((chat) => chat.id === activatingChatId);
+		return savedChats?.map((chat) => ({
+			...chat,
+			title: chat.title ?? getTitleFromFirstTask(board, chat.id),
+			isActive: isActivating ? chat.id === activatingChatId : chat.isActive,
+		}));
+	}, [activatingChatId, board, savedChats]);
 	const activeChat = chats?.find((chat) => chat.isActive) ?? null;
 	const viewedChat = chats?.find((chat) => chat.id === selectedChatId) ?? activeChat;
 	const viewedChatId = viewedChat?.id ?? null;

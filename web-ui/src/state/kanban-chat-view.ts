@@ -12,6 +12,15 @@ export function isCardInChat(card: BoardCard, chatId: string, knownChatIds: Read
 	return card.chatId === chatId;
 }
 
+/** The name an untitled chat takes from its first task, as the runtime names it on the next load. */
+export function getTitleFromFirstTask(board: BoardData, chatId: string): string | null {
+	const [firstCard] = board.columns
+		.flatMap((column) => column.cards)
+		.filter((card) => card.chatId === chatId)
+		.sort((left, right) => left.createdAt - right.createdAt);
+	return firstCard?.title.trim().split("\n")[0]?.trim() || null;
+}
+
 export function filterBoard(board: BoardData, taskIds: ReadonlySet<string> | null): BoardData {
 	if (!taskIds) {
 		return board;
