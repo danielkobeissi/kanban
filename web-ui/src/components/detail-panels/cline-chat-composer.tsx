@@ -1,4 +1,5 @@
-import { AlertTriangle, ArrowBigUp, Command, Pause, SendHorizontal } from "lucide-react";
+import type { QuotedMessage } from "@runtime-quoted-reply";
+import { AlertTriangle, ArrowBigUp, Command, Pause, SendHorizontal, X } from "lucide-react";
 import {
 	type ClipboardEvent,
 	type DragEvent,
@@ -12,6 +13,7 @@ import {
 	useState,
 } from "react";
 
+import { ChatMessageQuote } from "@/components/detail-panels/chat-message-quote";
 import {
 	type ActiveClineComposerToken,
 	applyClineComposerCompletion,
@@ -46,6 +48,8 @@ export function ClineChatComposer({
 	onDraftChange,
 	images = [],
 	onImagesChange,
+	replyTo = null,
+	onCancelReply,
 	placeholder,
 	mode,
 	onModeChange,
@@ -76,6 +80,9 @@ export function ClineChatComposer({
 	onDraftChange: (draft: string) => void;
 	images?: TaskImage[];
 	onImagesChange?: (images: TaskImage[]) => void;
+	/** The earlier message the next one replies to. */
+	replyTo?: QuotedMessage | null;
+	onCancelReply?: () => void;
 	placeholder: string;
 	mode: RuntimeTaskSessionMode;
 	onModeChange: (mode: RuntimeTaskSessionMode) => void;
@@ -162,6 +169,12 @@ export function ClineChatComposer({
 		}
 		textareaRef.current?.focus();
 	}, [canSend, taskId]);
+
+	useEffect(() => {
+		if (replyTo) {
+			textareaRef.current?.focus();
+		}
+	}, [replyTo]);
 
 	useEffect(() => {
 		setCursorIndex((currentValue) => Math.min(currentValue, draft.length));
@@ -390,6 +403,11 @@ export function ClineChatComposer({
 				onModeChange(mode === "plan" ? "act" : "plan");
 				return;
 			}
+			if (event.key === "Escape" && replyTo && onCancelReply) {
+				event.preventDefault();
+				onCancelReply();
+				return;
+			}
 			if (event.key === "Escape") {
 				if (!canCancel) {
 					return;
@@ -414,9 +432,11 @@ export function ClineChatComposer({
 			canSubmit,
 			completionSuggestions,
 			onCancel,
+			onCancelReply,
 			onModeChange,
 			onSend,
 			mode,
+			replyTo,
 			selectedCompletionIndex,
 			showCompletionPicker,
 			showModeToggle,
@@ -455,6 +475,18 @@ export function ClineChatComposer({
 			}}
 			onDrop={handleDrop}
 		>
+			{replyTo ? (
+				<div className="mb-2 flex items-start gap-2">
+					<ChatMessageQuote quote={replyTo} className="flex-1" />
+					<Button
+						variant="ghost"
+						size="sm"
+						icon={<X size={14} />}
+						aria-label="Cancel reply"
+						onClick={onCancelReply}
+					/>
+				</div>
+			) : null}
 			<InlineCompletionPicker
 				open={showCompletionPicker}
 				items={completionItems}

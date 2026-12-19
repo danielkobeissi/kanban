@@ -138,13 +138,21 @@ export function createAgentInbox(deps: AgentInboxDependencies): AgentInbox {
 	const deliverTo = async (scope: TaskStateHookScope, recipientId: string, message: HeldAgentMessage) =>
 		await deps.deliver(scope, {
 			target: recipientId === KANBAN_AGENT_RECIPIENT_ID ? "kanban_agent" : "task_agent",
-			taskId: recipientId,
+			// The Kanban Agent has several chats: a card's message goes to the chat that card belongs to.
+			taskId:
+				recipientId === KANBAN_AGENT_RECIPIENT_ID && message.sender.kind === "task"
+					? message.sender.taskId
+					: recipientId,
 			text: buildAgentMessageEnvelope(message.sender, message.text),
+			onlyIfRunning: true,
 		});
 
 	const directory = (scope: TaskStateHookScope) => deps.getWorkspaceDirectoryPath(scope.workspaceId);
 
-	/** Delivers a recipient's held messages in order, stopping at the first one that cannot go. */
+	/**
+	 * Delivers a recipient's held messages in order, stopping at the first one that cannot go. Cards can
+	 * belong to different Kanban Agent chats, so there one closed chat only stops that card's messages.
+	 */
 	const deliverHeld = async (
 		scope: TaskStateHookScope,
 		recipientId: string,
@@ -157,7 +165,11 @@ export function createAgentInbox(deps: AgentInboxDependencies): AgentInbox {
 		if (policy === "refuse" || (policy === "hold" && !options.release)) {
 			return { deliveredIds, reasons };
 		}
+		const stoppedSenders = new Set<string>();
 		for (const message of state.held[recipientId] ?? []) {
+			if (stoppedSenders.has(senderKey(message.sender))) {
+				continue;
+			}
 			const result = await deliverTo(scope, recipientId, message);
 			if (result.delivered) {
 				deliveredIds.add(message.id);
@@ -167,7 +179,10 @@ export function createAgentInbox(deps: AgentInboxDependencies): AgentInbox {
 			if (reason) {
 				reasons.set(message.id, reason);
 			}
-			break;
+			if (recipientId !== KANBAN_AGENT_RECIPIENT_ID) {
+				break;
+			}
+			stoppedSenders.add(senderKey(message.sender));
 		}
 		return { deliveredIds, reasons };
 	};

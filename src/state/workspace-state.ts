@@ -9,8 +9,10 @@ import {
 	type RuntimeBoardColumnId,
 	type RuntimeBoardData,
 	type RuntimeGitRepositoryInfo,
-	type RuntimeKanbanChat,
+	type RuntimeKanbanChatGroupCreateRequest,
+	type RuntimeKanbanChatGroupUpdateRequest,
 	type RuntimeKanbanChatMessage,
+	type RuntimeKanbanChatsResponse,
 	type RuntimeTaskSessionSummary,
 	type RuntimeWorkspaceStateResponse,
 	type RuntimeWorkspaceStateSaveRequest,
@@ -27,13 +29,21 @@ import {
 	activateChat,
 	adoptSharedSession,
 	assignTasksToChat,
+	createChatGroup,
+	deleteChat,
+	deleteChatGroup,
 	EMPTY_KANBAN_CHATS,
 	ensureActiveChat,
+	findTaskSessionChatId,
 	type KanbanChatsFile,
 	kanbanChatsFileSchema,
+	listKanbanChatGroups,
 	listKanbanChats,
+	moveChatToGroup,
 	noteChatMessage,
+	renameChat,
 	startNextChat,
+	updateChatGroup,
 } from "./kanban-chats";
 
 const RUNTIME_HOME_PARENT_DIR = ".cline";
@@ -327,6 +337,12 @@ async function readWorkspaceSessions(workspaceId: string): Promise<Record<string
 	return parsePersistedStateFile(sessionsPath, SESSIONS_FILENAME, rawSessions, workspaceSessionsSchema, {});
 }
 
+export async function loadWorkspaceSessionsById(
+	workspaceId: string,
+): Promise<Record<string, RuntimeTaskSessionSummary>> {
+	return await readWorkspaceSessions(workspaceId);
+}
+
 // Chat grouping is a convenience: an unreadable file starts a new one rather than blocking saves.
 async function readKanbanChats(workspaceId: string): Promise<KanbanChatsFile> {
 	try {
@@ -358,17 +374,26 @@ async function assignBoardToChats(
 	return assigned.board;
 }
 
-export async function loadKanbanChats(cwd: string): Promise<RuntimeKanbanChat[]> {
-	const context = await loadWorkspaceContext(cwd);
-	const chats = await lockedFileSystem.withLock(getWorkspaceDirectoryLockRequest(context.workspaceId), async () => {
-		const stored = await readKanbanChats(context.workspaceId);
+export async function loadKanbanChats(cwd: string): Promise<RuntimeKanbanChatsResponse> {
+	const workspaceId = await resolveWorkspaceId(cwd);
+	const chats = await lockedFileSystem.withLock(getWorkspaceDirectoryLockRequest(workspaceId), async () => {
+		const stored = await readKanbanChats(workspaceId);
 		const current = adoptSharedSession(ensureActiveChat(stored));
 		if (current !== stored) {
-			await writeKanbanChats(context.workspaceId, current);
+			await writeKanbanChats(workspaceId, current);
 		}
 		return current;
 	});
-	return listKanbanChats(await readWorkspaceBoard(context.workspaceId), chats);
+	return {
+		chats: listKanbanChats(await readWorkspaceBoard(workspaceId), chats),
+		groups: listKanbanChatGroups(chats),
+	};
+}
+
+/** See `findTaskSessionChatId`. */
+export async function loadTaskSessionChatId(workspaceId: string, taskId: string): Promise<string | null | undefined> {
+	const [board, chats] = await Promise.all([readWorkspaceBoard(workspaceId), readKanbanChats(workspaceId)]);
+	return findTaskSessionChatId(board, chats, taskId);
 }
 
 function getKanbanChatTranscriptPath(workspaceId: string, chatId: string): string {
@@ -376,13 +401,13 @@ function getKanbanChatTranscriptPath(workspaceId: string, chatId: string): strin
 }
 
 export async function loadKanbanChatMessages(cwd: string, chatId: string): Promise<RuntimeKanbanChatMessage[]> {
-	const context = await loadWorkspaceContext(cwd);
+	const workspaceId = await resolveWorkspaceId(cwd);
 	// Only a listed chat names a file, so a made-up id cannot reach other paths.
-	const chats = await readKanbanChats(context.workspaceId);
+	const chats = await readKanbanChats(workspaceId);
 	if (!chats.chats.some((chat) => chat.id === chatId && chat.hasMessages)) {
 		return [];
 	}
-	const raw = await readJsonFile(getKanbanChatTranscriptPath(context.workspaceId, chatId));
+	const raw = await readJsonFile(getKanbanChatTranscriptPath(workspaceId, chatId));
 	const parsed = runtimeKanbanChatMessageSchema.array().safeParse(raw);
 	return parsed.success ? parsed.data : [];
 }
@@ -398,14 +423,53 @@ async function updateKanbanChats(workspaceId: string, update: (file: KanbanChats
 }
 
 export async function activateKanbanChat(cwd: string, chatId: string): Promise<void> {
-	const context = await loadWorkspaceContext(cwd);
-	await updateKanbanChats(context.workspaceId, (file) => activateChat(file, chatId));
+	const workspaceId = await resolveWorkspaceId(cwd);
+	await updateKanbanChats(workspaceId, (file) => activateChat(file, chatId));
+}
+
+export async function renameKanbanChat(cwd: string, chatId: string, title: string): Promise<void> {
+	const workspaceId = await resolveWorkspaceId(cwd);
+	await updateKanbanChats(workspaceId, (file) => renameChat(file, chatId, title));
+}
+
+export async function moveKanbanChat(cwd: string, chatId: string, groupId: string | null): Promise<void> {
+	const workspaceId = await resolveWorkspaceId(cwd);
+	await updateKanbanChats(workspaceId, (file) => moveChatToGroup(file, chatId, groupId));
+}
+
+export async function createKanbanChatGroup(cwd: string, input: RuntimeKanbanChatGroupCreateRequest): Promise<void> {
+	const workspaceId = await resolveWorkspaceId(cwd);
+	await updateKanbanChats(workspaceId, (file) => createChatGroup(file, input));
+}
+
+export async function updateKanbanChatGroup(cwd: string, input: RuntimeKanbanChatGroupUpdateRequest): Promise<void> {
+	const workspaceId = await resolveWorkspaceId(cwd);
+	await updateKanbanChats(workspaceId, (file) => updateChatGroup(file, input.groupId, input));
+}
+
+export async function deleteKanbanChatGroup(cwd: string, groupId: string): Promise<void> {
+	const workspaceId = await resolveWorkspaceId(cwd);
+	await updateKanbanChats(workspaceId, (file) => deleteChatGroup(file, groupId));
+}
+
+/** Deletes the chat and the conversation saved when it was left. Its agent session is the caller's. */
+export async function deleteKanbanChat(cwd: string, chatId: string): Promise<void> {
+	const workspaceId = await resolveWorkspaceId(cwd);
+	await lockedFileSystem.withLock(getWorkspaceDirectoryLockRequest(workspaceId), async () => {
+		const stored = await readKanbanChats(workspaceId);
+		const next = deleteChat(stored, chatId);
+		// Only a listed chat names a file, so a made-up id cannot reach other paths.
+		if (next !== stored) {
+			await rm(getKanbanChatTranscriptPath(workspaceId, chatId), { force: true });
+			await writeKanbanChats(workspaceId, next);
+		}
+	});
 }
 
 /** `chatId` is the one in the agent's session id; null for the shared session. */
 export async function noteKanbanChatMessage(cwd: string, chatId: string | null, text: string): Promise<void> {
-	const context = await loadWorkspaceContext(cwd);
-	await updateKanbanChats(context.workspaceId, (file) => noteChatMessage(file, chatId, text));
+	const workspaceId = await resolveWorkspaceId(cwd);
+	await updateKanbanChats(workspaceId, (file) => noteChatMessage(file, chatId, text));
 }
 
 /** The chat that uses the shared session, for that session's system prompt. */
@@ -425,19 +489,19 @@ export async function startKanbanChat(
 	messages: RuntimeKanbanChatMessage[],
 	options: { keepCurrent?: boolean } = {},
 ): Promise<void> {
-	const context = await loadWorkspaceContext(cwd);
-	await lockedFileSystem.withLock(getWorkspaceDirectoryLockRequest(context.workspaceId), async () => {
-		const board = await readWorkspaceBoard(context.workspaceId);
-		const chats = await readKanbanChats(context.workspaceId);
+	const workspaceId = await resolveWorkspaceId(cwd);
+	await lockedFileSystem.withLock(getWorkspaceDirectoryLockRequest(workspaceId), async () => {
+		const board = await readWorkspaceBoard(workspaceId);
+		const chats = await readKanbanChats(workspaceId);
 		const next = startNextChat(board, chats, messages, Date.now(), options.keepCurrent === true);
 		if (next.transcriptChatId) {
 			await lockedFileSystem.writeJsonFileAtomic(
-				getKanbanChatTranscriptPath(context.workspaceId, next.transcriptChatId),
+				getKanbanChatTranscriptPath(workspaceId, next.transcriptChatId),
 				messages,
 				{ lock: null },
 			);
 		}
-		await writeKanbanChats(context.workspaceId, next.file);
+		await writeKanbanChats(workspaceId, next.file);
 	});
 }
 
@@ -669,10 +733,41 @@ export class WorkspaceStateConflictError extends Error {
 	}
 }
 
+/** Whether a path is the top of a git repository or worktree, without running git. */
+export async function hasGitEntry(path: string): Promise<boolean> {
+	try {
+		await stat(join(path, ".git"));
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** The project at exactly this path, if it is already in the index. Runs no git commands. */
+async function findIndexedWorkspace(cwd: string): Promise<WorkspaceIndexEntry | null> {
+	const entry = findWorkspaceEntry(await readWorkspaceIndex(), resolve(cwd));
+	return entry && (await hasGitEntry(entry.repoPath)) ? entry : null;
+}
+
+/** For callers that only need the id: loadWorkspaceContext also reads the branches with git. */
+async function resolveWorkspaceId(cwd: string): Promise<string> {
+	return ((await findIndexedWorkspace(cwd)) ?? (await loadWorkspaceContext(cwd))).workspaceId;
+}
+
 export async function loadWorkspaceContext(
 	cwd: string,
 	options: LoadWorkspaceContextOptions = {},
 ): Promise<RuntimeWorkspaceContext> {
+	const indexed = await findIndexedWorkspace(cwd);
+	if (indexed) {
+		return {
+			repoPath: indexed.repoPath,
+			workspaceId: indexed.workspaceId,
+			statePath: getWorkspaceDirectoryPath(indexed.workspaceId),
+			git: await detectGitRepositoryInfo(indexed.repoPath),
+		};
+	}
+
 	const repoPath = await resolveWorkspacePath(cwd);
 	const autoCreateIfMissing = options.autoCreateIfMissing ?? true;
 	if (!autoCreateIfMissing) {
@@ -718,12 +813,7 @@ export async function loadWorkspaceScopeById(
 ): Promise<{ workspaceId: string; repoPath: string } | null> {
 	const index = await readWorkspaceIndex();
 	const entry = index.entries[workspaceId];
-	if (!entry) {
-		return null;
-	}
-	try {
-		await stat(join(entry.repoPath, ".git"));
-	} catch {
+	if (!entry || !(await hasGitEntry(entry.repoPath))) {
 		return null;
 	}
 	return { workspaceId: entry.workspaceId, repoPath: entry.repoPath };

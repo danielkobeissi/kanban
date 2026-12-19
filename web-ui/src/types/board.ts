@@ -3,6 +3,7 @@ import type {
 	RuntimeBoardColumnId,
 	RuntimeTaskAutoReviewMode,
 	RuntimeTaskClineSettings,
+	RuntimeTaskGroup,
 	RuntimeTaskImage,
 } from "@/runtime/types";
 
@@ -50,6 +51,8 @@ export interface BoardCard {
 	baseRef: string;
 	/** The Kanban Agent chat this task belongs to. */
 	chatId?: string;
+	/** Shared by the tasks that were created together. */
+	group?: RuntimeTaskGroup;
 	createdAt: number;
 	updatedAt: number;
 }

@@ -21,6 +21,7 @@ import type {
 	RuntimeStateStreamProjectsMessage,
 	RuntimeStateStreamSnapshotMessage,
 	RuntimeStateStreamTaskReadyForReviewMessage,
+	RuntimeStateStreamWorkspaceMetadataMessage,
 	RuntimeStateStreamWorkspaceStateMessage,
 	RuntimeTaskWorkspaceInfoResponse,
 	RuntimeWorkspaceStateResponse,
@@ -975,16 +976,17 @@ describe.sequential("runtime state stream integration", () => {
 			const snapshot = (await stream.waitForMessage(
 				(message): message is RuntimeStateStreamSnapshotMessage => message.type === "snapshot",
 			)) as RuntimeStateStreamSnapshotMessage;
-			expect(snapshot.workspaceMetadata).not.toBeNull();
-			const initialTaskMetadata =
-				snapshot.workspaceMetadata?.taskWorkspaces.find((task) => task.taskId === taskId) ?? null;
+			// The snapshot does not wait for git: the metadata follows in its own message.
+			expect(snapshot.workspaceMetadata).toBeNull();
+			const initialMetadataMessage = (await stream.waitForMessage(
+				(message) => message.type === "workspace_metadata_updated" && message.workspaceId === workspaceId,
+				10_000,
+			)) as RuntimeStateStreamWorkspaceMetadataMessage;
+			const initialTaskWorkspaces = initialMetadataMessage.workspaceMetadata.taskWorkspaces;
+			const initialTaskMetadata = initialTaskWorkspaces.find((task) => task.taskId === taskId) ?? null;
 			expect(initialTaskMetadata).not.toBeNull();
 			expect(initialTaskMetadata?.changedFiles ?? 0).toBe(0);
-			expect(snapshot.workspaceMetadata?.taskWorkspaces.some((task) => task.taskId === trashTaskId)).toBe(false);
-			const messagesAfterInitialSnapshot = await stream.collectFor(250);
-			expect(messagesAfterInitialSnapshot.some((message) => message.type === "workspace_metadata_updated")).toBe(
-				false,
-			);
+			expect(initialTaskWorkspaces.some((task) => task.taskId === trashTaskId)).toBe(false);
 
 			writeFileSync(join(ensureResponse.payload.path, "task-change.txt"), "updated\n", "utf8");
 

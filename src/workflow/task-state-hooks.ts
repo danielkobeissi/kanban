@@ -110,13 +110,11 @@ export function selectTaskStateHooks(
 
 export interface DeliverInstructionInput {
 	target: RuntimeTaskStateHookTarget;
+	/** For the Kanban Agent: the task whose chat gets the text. */
 	taskId: string;
 	text: string;
-	/**
-	 * For the Kanban Agent: the only chat that may get the text (null is the shared session). Without
-	 * it, the chat that was used last gets it.
-	 */
-	chatId?: string | null;
+	/** Do not resume the Kanban Agent's chat when it has no session; report it as not running. */
+	onlyIfRunning?: boolean;
 }
 
 /** Why an instruction was not delivered: the agent is not running, is asking for approval, or refused it. */

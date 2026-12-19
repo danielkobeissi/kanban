@@ -3,7 +3,18 @@ import { getRuntimeAgentCatalogEntry } from "@runtime-agent-catalog";
 import { formatClineToolCallLabel } from "@runtime-cline-tool-call-display";
 import { describeTaskSessionStaleReason } from "@runtime-task-session-staleness";
 import { buildTaskWorktreeDisplayPath } from "@runtime-task-worktree-path";
-import { AlertCircle, AlertTriangle, Bot, GitBranch, Pencil, Play, RotateCcw, RotateCw, Trash2 } from "lucide-react";
+import {
+	AlertCircle,
+	AlertTriangle,
+	Bot,
+	GitBranch,
+	Layers,
+	Pencil,
+	Play,
+	RotateCcw,
+	RotateCw,
+	Trash2,
+} from "lucide-react";
 import type { KeyboardEvent, MouseEvent } from "react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -24,6 +35,7 @@ import type { BoardCard as BoardCardModel, BoardColumnId } from "@/types";
 import { getTaskAutoReviewCancelButtonLabel } from "@/types";
 import { formatPathForDisplay } from "@/utils/path-display";
 import { useMeasure } from "@/utils/react-use";
+import { getTaskGroupColorClassName } from "@/utils/task-group-color";
 import {
 	clampTextWithInlineSuffix,
 	getTaskPromptDescription,
@@ -714,6 +726,22 @@ export function BoardCard({
 											</>
 										) : null}
 									</p>
+								</div>
+							) : null}
+							{card.group ? (
+								<div className="mt-1">
+									<span
+										title={`Task group: ${card.group.name}`}
+										className={cn(
+											"inline-flex max-w-full items-center gap-1 rounded-md border px-1.5 py-0.5 text-xs",
+											isTrashCard
+												? "border-border text-text-tertiary bg-surface-1"
+												: getTaskGroupColorClassName(card.group.id),
+										)}
+									>
+										<Layers size={12} className="shrink-0" />
+										<span className="truncate">{card.group.name}</span>
+									</span>
 								</div>
 							) : null}
 							{taskAgentSettingsLabel ? (

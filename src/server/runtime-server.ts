@@ -5,18 +5,21 @@ import { join } from "node:path";
 
 import { createHTTPHandler } from "@trpc/server/adapters/standalone";
 import { handleClineMcpOauthCallback } from "../cline-sdk/cline-mcp-runtime-service";
+import { createClineProviderService } from "../cline-sdk/cline-provider-service";
 import { createDefaultSummary } from "../cline-sdk/cline-session-state";
 import {
 	type ClineTaskSessionService,
 	createInMemoryClineTaskSessionService,
 } from "../cline-sdk/cline-task-session-service";
 import { createClineWatcherRegistry } from "../cline-sdk/cline-watcher-registry";
+import { readClinePassForOpenWeightModelsEnabled } from "../config/runtime-config";
 import type {
 	RuntimeCommandRunResponse,
 	RuntimeRunUpdateResponse,
 	RuntimeUpdateStatusResponse,
 	RuntimeWorkspaceStateResponse,
 } from "../core/api-contract";
+import { createHomeAgentSessionId } from "../core/home-agent-session";
 import {
 	buildKanbanRuntimeUrl,
 	getKanbanRuntimeHost,
@@ -25,6 +28,7 @@ import {
 	getKanbanRuntimeTls,
 	isKanbanRemoteHost,
 } from "../core/runtime-endpoint";
+import { redactKnownSecretsInText } from "../indications/secret-leak-registry";
 import {
 	checkRateLimit,
 	clearRateLimit,
@@ -37,7 +41,12 @@ import {
 	validatePasscode,
 	validateSession,
 } from "../security/passcode-manager";
-import { getWorkspaceDirectoryPath, loadWorkspaceBoardById, loadWorkspaceScopeById } from "../state/workspace-state";
+import {
+	getWorkspaceDirectoryPath,
+	loadTaskSessionChatId,
+	loadWorkspaceBoardById,
+	loadWorkspaceScopeById,
+} from "../state/workspace-state";
 import type { TerminalSessionManager } from "../terminal/session-manager";
 import { createTerminalWebSocketBridge } from "../terminal/ws-server";
 import { type RuntimeTrpcContext, type RuntimeTrpcWorkspaceScope, runtimeAppRouter } from "../trpc/app-router";
@@ -72,7 +81,7 @@ export interface CreateRuntimeServerDependencies {
 	runCommand: (command: string, cwd: string) => Promise<RuntimeCommandRunResponse>;
 	resolveProjectInputPath: (inputPath: string, basePath: string) => string;
 	assertPathIsDirectory: (targetPath: string) => Promise<void>;
-	hasGitRepository: (path: string) => boolean;
+	hasGitRepository: (path: string) => Promise<boolean>;
 	disposeWorkspace: (
 		workspaceId: string,
 		options?: {
@@ -163,6 +172,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		if (!service) {
 			service = createInMemoryClineTaskSessionService({
 				watcherRegistry: clineWatcherRegistry,
+				redactText: redactKnownSecretsInText,
 			});
 			clineTaskSessionServiceByWorkspaceId.set(scope.workspaceId, service);
 			deps.runtimeStateHub.trackClineTaskSessionService(scope.workspaceId, scope.workspacePath, service);
@@ -180,11 +190,41 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 	const disposeClineTaskSessionService = (workspaceId: string): void => {
 		void disposeClineTaskSessionServiceAsync(workspaceId);
 	};
-	// One instance for the whole runtime: it remembers the last board of each project, to tell
-	// which cards moved when a new board is saved.
+	const clineProviderService = createClineProviderService({
+		isClinePassRoutingEnabled: readClinePassForOpenWeightModelsEnabled,
+	});
+	// The same way a message typed in a chat continues it after Kanban restarted.
+	const resumeKanbanAgent = async (
+		scope: RuntimeTrpcWorkspaceScope,
+		chatId: string | null,
+		text: string,
+	): Promise<boolean> => {
+		const { selectedAgentId } = await deps.workspaceRegistry.loadScopedRuntimeConfig(scope);
+		if (selectedAgentId !== "cline") {
+			return false;
+		}
+		const service = await getScopedClineTaskSessionService(scope);
+		const launchConfig = await clineProviderService.resolveLaunchConfig();
+		await service.startTaskSession({
+			taskId: createHomeAgentSessionId(scope.workspaceId, selectedAgentId, chatId ?? undefined),
+			cwd: scope.workspacePath,
+			prompt: text,
+			resumeFromPersistence: true,
+			providerId: launchConfig.providerId,
+			modelId: launchConfig.modelId,
+			mode: "act",
+			apiKey: launchConfig.apiKey,
+			baseUrl: launchConfig.baseUrl,
+			reasoningEffort: launchConfig.reasoningEffort,
+		});
+		return true;
+	};
+	// One instance for hooks, messages and the orchestrator, so a chat is never resumed twice at once.
 	const deliverInstruction = createAgentInstructionDelivery({
 		getTerminalManager: getScopedTerminalManager,
 		getClineService: getScopedClineTaskSessionService,
+		getTaskChatId: async (scope, taskId) => await loadTaskSessionChatId(scope.workspaceId, taskId),
+		resumeKanbanAgent,
 	});
 	// One instance for the whole runtime: it throttles messages between agents across requests.
 	const agentInbox = createAgentInbox({
@@ -192,6 +232,8 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		loadBoard: async (scope) => await loadWorkspaceBoardById(scope.workspaceId),
 		getWorkspaceDirectoryPath,
 	});
+	// One instance for the whole runtime: it remembers the last board of each project, to tell
+	// which cards moved when a new board is saved.
 	const taskStateHooks = createTaskStateHookService({
 		deliverInstruction,
 		loadHooks: async (scope) =>
@@ -286,6 +328,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				getScopedClineTaskSessionService,
 				broadcastRuntimeWorkspaceStateUpdated: deps.runtimeStateHub.broadcastRuntimeWorkspaceStateUpdated,
 				broadcastRuntimeProjectsUpdated: deps.runtimeStateHub.broadcastRuntimeProjectsUpdated,
+				broadcastTaskChatCleared: deps.runtimeStateHub.broadcastTaskChatCleared,
 				buildWorkspaceStateSnapshot: deps.workspaceRegistry.buildWorkspaceStateSnapshot,
 				taskStateHooks,
 			}),

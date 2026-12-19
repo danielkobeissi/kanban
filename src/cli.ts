@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { createServer as createNetServer } from "node:net";
@@ -8,10 +8,10 @@ import ora, { type Ora } from "ora";
 import packageJson from "../package.json" with { type: "json" };
 import { disposeCliTelemetryService } from "./cline-sdk/cline-telemetry-service.js";
 import { registerHooksCommand } from "./commands/hooks";
+import { registerIndicationsCommand } from "./commands/indications";
 import { registerTaskCommand } from "./commands/task";
 import { loadGlobalRuntimeConfig, loadRuntimeConfig } from "./config/runtime-config";
 import type { RuntimeCommandRunResponse } from "./core/api-contract";
-import { createGitProcessEnv } from "./core/git-process-env";
 import {
 	installGracefulShutdownHandlers,
 	shouldSuppressImmediateDuplicateShutdownSignals,
@@ -36,6 +36,7 @@ import type { RuntimeStateHub } from "./server/runtime-state-hub";
 import { captureNodeException, flushNodeTelemetry } from "./telemetry/sentry-node.js";
 import type { TerminalSessionManager } from "./terminal/session-manager";
 import { runOnDemandUpdate } from "./update/update";
+import { runGit } from "./workspace/git-utils";
 
 interface CliOptions {
 	noOpen: boolean;
@@ -236,14 +237,10 @@ async function pathIsDirectory(path: string): Promise<boolean> {
 	}
 }
 
-function hasGitRepository(path: string): boolean {
-	const result = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], {
-		cwd: path,
-		encoding: "utf8",
-		stdio: ["ignore", "pipe", "ignore"],
-		env: createGitProcessEnv(),
-	});
-	return result.status === 0 && result.stdout.trim() === "true";
+// Asynchronous on purpose: a synchronous git call stalls every request and terminal stream.
+async function hasGitRepository(path: string): Promise<boolean> {
+	const result = await runGit(path, ["rev-parse", "--is-inside-work-tree"]);
+	return result.ok && result.stdout === "true";
 }
 
 function isAddressInUseError(error: unknown): error is NodeJS.ErrnoException {
@@ -282,7 +279,7 @@ async function canReachKanbanServer(workspaceId: string | null): Promise<boolean
 
 async function tryOpenExistingServer(options: { noOpen: boolean; shouldAutoOpenBrowser: boolean }): Promise<boolean> {
 	let workspaceId: string | null = null;
-	if (hasGitRepository(process.cwd())) {
+	if (await hasGitRepository(process.cwd())) {
 		const { loadWorkspaceContext } = await import("./state/workspace-state.js");
 		const context = await loadWorkspaceContext(process.cwd());
 		workspaceId = context.workspaceId;
@@ -396,6 +393,7 @@ async function startServer(): Promise<{
 		{ shutdownRuntimeServer },
 		{ collectProjectWorktreeTaskIdsForRemoval, createWorkspaceRegistry },
 		{ clearPendingUpdateNotification, getPendingUpdateNotification },
+		{ startRuntimeIndicationServices },
 	] = await Promise.all([
 		import("./projects/project-path.js"),
 		import("./server/directory-picker.js"),
@@ -405,6 +403,7 @@ async function startServer(): Promise<{
 		import("./server/shutdown-coordinator.js"),
 		import("./server/workspace-registry.js"),
 		import("./update/update.js"),
+		import("./indications/runtime-indication-services.js"),
 	]);
 	let runtimeStateHub: RuntimeStateHub | undefined;
 	const workspaceRegistry = await createWorkspaceRegistry({
@@ -495,7 +494,15 @@ async function startServer(): Promise<{
 		},
 	});
 
+	const indicationServices = startRuntimeIndicationServices({
+		broadcastApprovals: (workspaceId, approvals) => runtimeHub.broadcastIndicationApprovals(workspaceId, approvals),
+		warn: (message) => {
+			console.warn(`[kanban] ${message}`);
+		},
+	});
+
 	const close = async () => {
+		indicationServices.stop();
 		await runtimeServer.close();
 	};
 
@@ -697,6 +704,7 @@ function createProgram(invocationArgs: string[]): Command {
 	program.addOption(new Option("--agent <id>", "Deprecated compatibility flag. Ignored.").hideHelp());
 
 	registerTaskCommand(program);
+	registerIndicationsCommand(program);
 	registerHooksCommand(program);
 
 	program

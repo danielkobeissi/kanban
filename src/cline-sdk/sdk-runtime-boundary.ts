@@ -3,6 +3,8 @@
 // flow through this boundary so the rest of Kanban stays decoupled from the
 // SDK package layout.
 
+import { readdir, rm } from "node:fs/promises";
+import { join } from "node:path";
 import {
 	type AgentEvent,
 	type BasicLogger,
@@ -25,6 +27,7 @@ import {
 } from "@clinebot/core";
 import type { AgentTool } from "@clinebot/shared";
 import { getDefaultShell, getShellArgs } from "@clinebot/shared";
+import { resolveSessionDataDir } from "@clinebot/shared/storage";
 import { CLINE_BUILTIN_SLASH_COMMANDS } from "./cline-slash-commands";
 import { getCliTelemetryService } from "./cline-telemetry-service";
 
@@ -66,6 +69,25 @@ export async function createClineSdkSessionHost(): Promise<ClineSdkSessionHost> 
 		backendMode: "auto",
 		telemetry: getCliTelemetryService(),
 	});
+}
+
+/**
+ * Ids of the saved sessions, from their folders. The SDK lists sessions from a database that it
+ * cannot open on Node versions without node:sqlite (before 22), where its list misses saved ones.
+ */
+export async function listClineSdkSessionIdsOnDisk(): Promise<string[]> {
+	try {
+		const entries = await readdir(resolveSessionDataDir(), { withFileTypes: true });
+		return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+	} catch {
+		return [];
+	}
+}
+
+/** Deletes a session by its folder, for the Node versions where the SDK cannot. `sessionId` must be one listed above. */
+export async function removeClineSdkSessionFromDisk(sessionId: string): Promise<void> {
+	// Windows refuses for a moment while the session that was just stopped still has a file open.
+	await rm(join(resolveSessionDataDir(), sessionId), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
 
 export function resolveClineSdkDataDir(): string {

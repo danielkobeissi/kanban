@@ -31,6 +31,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AccountOrganizationSection } from "@/components/shared/account-organization-section";
 import { ClineSetupSection } from "@/components/shared/cline-setup-section";
 import { OrchestratorSettingsSection } from "@/components/shared/orchestrator-settings-section";
+import { ProjectIndicationsSettingsSection } from "@/components/shared/project-indications-settings-section";
 import {
 	getRuntimeShortcutIconComponent,
 	getRuntimeShortcutPickerOption,
@@ -1212,6 +1213,11 @@ export function RuntimeSettingsDialog({
 							className="w-full rounded-md border border-border bg-surface-2 px-3 py-2 text-[13px] text-text-primary font-mono placeholder:text-text-tertiary focus:border-border-focus focus:outline-none disabled:opacity-40 resize-y"
 						/>
 					</div>
+					<div data-settings-section="project-indications" />
+					<h6 className="text-[12px] font-semibold uppercase tracking-wider text-text-secondary m-0 mb-2">
+						Indications
+					</h6>
+					<ProjectIndicationsSettingsSection open={open} workspaceId={workspaceId} disabled={controlsDisabled} />
 					<div className="rounded-lg border border-border bg-surface-0 px-4 py-3 mb-4">
 						<div className="flex items-center justify-between mb-2">
 							<h6

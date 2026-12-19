@@ -1,12 +1,24 @@
+import { parseQuotedReply } from "@runtime-quoted-reply";
 import { ArrowLeft } from "lucide-react";
 import { useCallback } from "react";
 
+import { ChatMessageQuote } from "@/components/detail-panels/chat-message-quote";
 import { ClineMarkdownContent } from "@/components/detail-panels/cline-markdown-content";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
 import type { RuntimeKanbanChat } from "@/runtime/types";
 import { useTrpcQuery } from "@/runtime/use-trpc-query";
+
+function UserMessageContent({ content }: { content: string }): React.ReactElement {
+	const { text, quote } = parseQuotedReply(content);
+	return (
+		<>
+			{quote ? <ChatMessageQuote quote={quote} className={text ? "mb-2" : undefined} /> : null}
+			{text}
+		</>
+	);
+}
 
 /** A past conversation, read-only. */
 export function KanbanChatTranscript({
@@ -42,7 +54,11 @@ export function KanbanChatTranscript({
 								: "px-1 text-[13px] text-text-primary"
 						}
 					>
-						{message.role === "user" ? message.content : <ClineMarkdownContent content={message.content} />}
+						{message.role === "user" ? (
+							<UserMessageContent content={message.content} />
+						) : (
+							<ClineMarkdownContent content={message.content} />
+						)}
 					</div>
 				))
 			) : (

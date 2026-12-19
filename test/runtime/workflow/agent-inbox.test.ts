@@ -114,7 +114,8 @@ describe("createAgentInbox", () => {
 	it("routes messages to the Kanban Agent and names the sending card", async () => {
 		const inbox = createInbox();
 		await inbox.send(scope, { toTaskId: KANBAN_AGENT_RECIPIENT_ID, fromTaskId: "a", text: "Blocked on a decision." });
-		expect(deliveries[0]?.target).toBe("kanban_agent");
+		// The sending card decides which of the Kanban Agent's chats gets it.
+		expect(deliveries[0]).toMatchObject({ target: "kanban_agent", taskId: "a", onlyIfRunning: true });
 		expect(deliveries[0]?.text).toContain('the agent of task "Task a" (a)');
 	});
 

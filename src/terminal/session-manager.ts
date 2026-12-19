@@ -202,9 +202,19 @@ function hasCodexStartupUiRendered(text: string): boolean {
 	return stripped.includes("openai codex (v");
 }
 
+export interface TerminalSessionManagerOptions {
+	/** Hides secret values in session output. Must return its input when it changes nothing. */
+	redactOutput?: (chunk: Buffer) => Buffer;
+}
+
 export class TerminalSessionManager implements TerminalSessionService {
 	private readonly entries = new Map<string, SessionEntry>();
 	private readonly summaryListeners = new Set<(summary: RuntimeTaskSessionSummary) => void>();
+	private readonly redactOutput: (chunk: Buffer) => Buffer;
+
+	constructor(options: TerminalSessionManagerOptions = {}) {
+		this.redactOutput = options.redactOutput ?? ((chunk) => chunk);
+	}
 
 	private trySendDeferredCodexStartupInput(taskId: string): boolean {
 		const entry = this.entries.get(taskId);
@@ -368,10 +378,13 @@ export class TerminalSessionManager implements TerminalSessionService {
 						return;
 					}
 
-					const filteredChunk = filterTerminalProtocolOutput(entry.active.terminalProtocolFilter, chunk, {
-						onOsc10ForegroundQuery: () => entry.active?.session.write(OSC_FOREGROUND_QUERY_REPLY),
-						onOsc11BackgroundQuery: () => entry.active?.session.write(OSC_BACKGROUND_QUERY_REPLY),
-					});
+					// Known secret values are hidden before output reaches the mirror, the browser or a listener.
+					const filteredChunk = this.redactOutput(
+						filterTerminalProtocolOutput(entry.active.terminalProtocolFilter, chunk, {
+							onOsc10ForegroundQuery: () => entry.active?.session.write(OSC_FOREGROUND_QUERY_REPLY),
+							onOsc11BackgroundQuery: () => entry.active?.session.write(OSC_BACKGROUND_QUERY_REPLY),
+						}),
+					);
 					if (filteredChunk.byteLength === 0) {
 						return;
 					}
@@ -604,10 +617,13 @@ export class TerminalSessionManager implements TerminalSessionService {
 						return;
 					}
 
-					const filteredChunk = filterTerminalProtocolOutput(entry.active.terminalProtocolFilter, chunk, {
-						onOsc10ForegroundQuery: () => entry.active?.session.write(OSC_FOREGROUND_QUERY_REPLY),
-						onOsc11BackgroundQuery: () => entry.active?.session.write(OSC_BACKGROUND_QUERY_REPLY),
-					});
+					// Known secret values are hidden before output reaches the mirror, the browser or a listener.
+					const filteredChunk = this.redactOutput(
+						filterTerminalProtocolOutput(entry.active.terminalProtocolFilter, chunk, {
+							onOsc10ForegroundQuery: () => entry.active?.session.write(OSC_FOREGROUND_QUERY_REPLY),
+							onOsc11BackgroundQuery: () => entry.active?.session.write(OSC_BACKGROUND_QUERY_REPLY),
+						}),
+					);
 					if (filteredChunk.byteLength === 0) {
 						return;
 					}

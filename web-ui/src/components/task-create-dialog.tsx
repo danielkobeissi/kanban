@@ -1,6 +1,7 @@
 import * as RadixCheckbox from "@radix-ui/react-checkbox";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as RadixSwitch from "@radix-ui/react-switch";
+import { TASK_GROUP_NAME_MAX_LENGTH } from "@runtime-task-state";
 
 import {
 	ArrowBigUp,
@@ -26,6 +27,7 @@ import { TaskPromptComposer } from "@/components/task-prompt-composer";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { NativeSelect } from "@/components/ui/native-select";
+import type { CreateTasksOptions } from "@/hooks/use-task-editor";
 import type { RuntimeAgentId, RuntimeClineReasoningEffort, RuntimeTaskClineSettings } from "@/runtime/types";
 import { LocalStorageKey } from "@/storage/local-storage-store";
 import type { TaskAutoReviewMode, TaskImage } from "@/types";
@@ -112,6 +114,7 @@ export function TaskCreateDialog({
 	onCreateAndStart,
 	onCreateMultiple,
 	onCreateAndStartMultiple,
+	nextGroupName,
 	onCreateStartAndOpen,
 	startInPlanMode,
 	onStartInPlanModeChange,
@@ -141,8 +144,10 @@ export function TaskCreateDialog({
 	onImagesChange: Dispatch<SetStateAction<TaskImage[]>>;
 	onCreate: (options?: { keepDialogOpen?: boolean }) => string | null;
 	onCreateAndStart?: (options?: { keepDialogOpen?: boolean }) => string | null;
-	onCreateMultiple: (prompts: string[], options?: { keepDialogOpen?: boolean }) => string[];
-	onCreateAndStartMultiple?: (prompts: string[], options?: { keepDialogOpen?: boolean }) => string[];
+	onCreateMultiple: (prompts: string[], options?: CreateTasksOptions) => string[];
+	onCreateAndStartMultiple?: (prompts: string[], options?: CreateTasksOptions) => string[];
+	/** The name several tasks get when the group name is left blank. */
+	nextGroupName: string;
 	onCreateStartAndOpen?: (options?: { keepDialogOpen?: boolean }) => string | null;
 	startInPlanMode: boolean;
 	onStartInPlanModeChange: (value: boolean) => void;
@@ -172,11 +177,13 @@ export function TaskCreateDialog({
 	const [createMore, setCreateMore] = useState(false);
 	const [composerResetKey, setComposerResetKey] = useState(0);
 	const [taskPrompts, setTaskPrompts] = useState<string[]>([]);
-	const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
+	const [groupName, setGroupName] = useState("");
+	const inputRefs = useRef<(HTMLTextAreaElement | null)[]>([]);
 	const nextFocusIndexRef = useRef<number | null>(null);
 	const startInPlanModeId = useId();
 	const autoReviewEnabledId = useId();
 	const createMoreId = useId();
+	const groupNameId = useId();
 	const autoStartId = useId();
 	const [autoStartSetting, setAutoStartSetting] = useRawLocalStorageValue<TaskCreateAutoStartSetting>(
 		LocalStorageKey.TaskCreateAutoStart,
@@ -223,6 +230,7 @@ export function TaskCreateDialog({
 			setCreateMore(false);
 			setComposerResetKey(0);
 			setTaskPrompts([]);
+			setGroupName("");
 			inputRefs.current = [];
 			nextFocusIndexRef.current = null;
 		}
@@ -245,12 +253,17 @@ export function TaskCreateDialog({
 		nextFocusIndexRef.current = 0;
 	}, [detectedItems]);
 
+	const handleAddSeveralTasks = useCallback(() => {
+		setTaskPrompts([prompt, ""]);
+		setMode("multi");
+		nextFocusIndexRef.current = prompt.trim() ? 1 : 0;
+	}, [prompt]);
+
 	const handleBackToSingle = useCallback(() => {
-		const joined = taskPrompts
-			.filter((p) => p.trim())
-			.map((p, i) => `${i + 1}. ${p}`)
-			.join("\n");
-		onPromptChange(joined);
+		const filledPrompts = taskPrompts.filter((p) => p.trim());
+		onPromptChange(
+			filledPrompts.length > 1 ? filledPrompts.map((p, i) => `${i + 1}. ${p}`).join("\n") : (filledPrompts[0] ?? ""),
+		);
 		setMode("single");
 		setTaskPrompts([]);
 	}, [taskPrompts, onPromptChange]);
@@ -292,6 +305,7 @@ export function TaskCreateDialog({
 		onImagesChange([]);
 		setMode("single");
 		setTaskPrompts([]);
+		setGroupName("");
 		inputRefs.current = [];
 		nextFocusIndexRef.current = null;
 		setComposerResetKey((current) => current + 1);
@@ -340,26 +354,34 @@ export function TaskCreateDialog({
 		}
 		const createdTaskIds =
 			autoStartEnabled && onCreateAndStartMultiple
-				? onCreateAndStartMultiple(validPrompts, { keepDialogOpen: createMore })
-				: onCreateMultiple(validPrompts, { keepDialogOpen: createMore });
+				? onCreateAndStartMultiple(validPrompts, { keepDialogOpen: createMore, groupName })
+				: onCreateMultiple(validPrompts, { keepDialogOpen: createMore, groupName });
 		if (createMore && createdTaskIds.length > 0) {
 			resetForCreateMore();
 		}
-	}, [autoStartEnabled, createMore, getValidPrompts, onCreateAndStartMultiple, onCreateMultiple, resetForCreateMore]);
+	}, [
+		autoStartEnabled,
+		createMore,
+		getValidPrompts,
+		groupName,
+		onCreateAndStartMultiple,
+		onCreateMultiple,
+		resetForCreateMore,
+	]);
 
 	const handleCreateAndStartAll = useCallback(() => {
 		const validPrompts = getValidPrompts();
 		if (validPrompts.length === 0) {
 			return;
 		}
-		const createdTaskIds = onCreateAndStartMultiple?.(validPrompts, { keepDialogOpen: createMore }) ?? [];
+		const createdTaskIds = onCreateAndStartMultiple?.(validPrompts, { keepDialogOpen: createMore, groupName }) ?? [];
 		if (createMore && createdTaskIds.length > 0) {
 			resetForCreateMore();
 		}
-	}, [createMore, getValidPrompts, onCreateAndStartMultiple, resetForCreateMore]);
+	}, [createMore, getValidPrompts, groupName, onCreateAndStartMultiple, resetForCreateMore]);
 
 	const handleInputKeyDown = useCallback(
-		(index: number, event: React.KeyboardEvent<HTMLInputElement>) => {
+		(index: number, event: React.KeyboardEvent<HTMLTextAreaElement>) => {
 			if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
 				event.preventDefault();
 				if (event.shiftKey) {
@@ -382,7 +404,7 @@ export function TaskCreateDialog({
 		[handleAddTask, handleCreateAll, handleCreateAndStartAll, handleRemoveTask, taskPrompts],
 	);
 
-	const setInputRef = useCallback((index: number, el: HTMLInputElement | null) => {
+	const setInputRef = useCallback((index: number, el: HTMLTextAreaElement | null) => {
 		inputRefs.current[index] = el;
 	}, []);
 
@@ -483,25 +505,47 @@ export function TaskCreateDialog({
 									<List size={12} />
 									Split into {detectedItems.length} tasks
 								</button>
-							) : null}
+							) : (
+								<button
+									type="button"
+									onClick={handleAddSeveralTasks}
+									className="inline-flex items-center gap-1.5 text-[12px] text-status-blue hover:text-[#86BEFF] cursor-pointer shrink-0"
+								>
+									<List size={12} />
+									Add several tasks
+								</button>
+							)}
 						</div>
 					</div>
 				) : (
 					<div>
+						<label htmlFor={groupNameId} className="text-[11px] text-text-secondary block mb-1">
+							Group name
+						</label>
+						<input
+							id={groupNameId}
+							type="text"
+							value={groupName}
+							onChange={(e) => setGroupName(e.target.value)}
+							maxLength={TASK_GROUP_NAME_MAX_LENGTH}
+							placeholder={nextGroupName}
+							className="w-full mb-3 rounded-md border border-border bg-surface-2 px-2.5 py-1.5 text-[13px] text-text-primary placeholder:text-text-tertiary focus:border-border-focus focus:outline-none"
+						/>
 						<div className="flex flex-col gap-1.5">
 							{taskPrompts.map((taskPrompt, index) => (
-								<div key={index} className="flex items-center gap-1.5">
-									<span className="text-[12px] text-text-tertiary text-right shrink-0 tabular-nums">
+								<div key={index} className="flex items-start gap-1.5">
+									<span className="text-[12px] text-text-tertiary text-right shrink-0 tabular-nums mt-2">
 										{index + 1}.
 									</span>
-									<input
+									<textarea
 										ref={(el) => setInputRef(index, el)}
-										type="text"
+										rows={1}
+										aria-label={`Task ${index + 1}`}
 										value={taskPrompt}
 										onChange={(e) => handleUpdateTaskPrompt(index, e.target.value)}
 										onKeyDown={(e) => handleInputKeyDown(index, e)}
 										placeholder="Describe the task..."
-										className="flex-1 min-w-0 rounded-md border border-border bg-surface-2 px-2.5 py-1.5 text-[13px] text-text-primary placeholder:text-text-tertiary focus:border-border-focus focus:outline-none"
+										className="flex-1 min-w-0 max-h-40 resize-none field-sizing-content rounded-md border border-border bg-surface-2 px-2.5 py-1.5 text-[13px] text-text-primary placeholder:text-text-tertiary focus:border-border-focus focus:outline-none"
 									/>
 									<Button
 										variant="ghost"
@@ -733,7 +777,9 @@ export function TaskCreateDialog({
 								disabled={validTaskCount === 0 || !branchRef}
 							>
 								<span className="inline-flex items-center">
-									Start {validTaskCount} {taskCountLabel}
+									{validTaskCount > 1
+										? `Start ${validTaskCount} in parallel`
+										: `Start ${validTaskCount} ${taskCountLabel}`}
 									<ButtonShortcut includeShift />
 								</span>
 							</Button>

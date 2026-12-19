@@ -69,6 +69,7 @@ describe("renderAppendSystemPrompt", () => {
 		const rendered = renderAppendSystemPrompt("kanban");
 		expect(rendered).toContain("Kanban sidebar agent");
 		expect(rendered).toContain("kanban task create");
+		expect(rendered).toContain("kanban task create-group --prompt");
 		expect(rendered).toContain("kanban task done");
 		expect(rendered).toContain("kanban task delete");
 		expect(rendered).toContain("--column backlog|in_progress|review|done");

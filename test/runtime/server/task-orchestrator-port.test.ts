@@ -10,10 +10,7 @@ import {
 	type TaskOrchestratorPortDependencies,
 } from "../../../src/server/task-orchestrator-port";
 import { updateAgentInboxState } from "../../../src/state/agent-coordination-store";
-import { loadKanbanChats } from "../../../src/state/workspace-state";
 import type { DeliverInstruction } from "../../../src/workflow/task-state-hooks";
-
-vi.mock("../../../src/state/workspace-state", () => ({ loadKanbanChats: vi.fn(async () => []) }));
 
 const scope = { workspaceId: "w", workspacePath: "/repo" };
 const block = { reason: "error" as const, description: "d", key: "k" };
@@ -113,15 +110,11 @@ describe("task orchestrator port", () => {
 		);
 	});
 
-	it("asks the Kanban Agent only in the chat the task belongs to", async () => {
-		vi.mocked(loadKanbanChats).mockResolvedValueOnce([
-			{ id: "other", sessionChatId: "other", isActive: true },
-			{ id: "own", sessionChatId: "own", isActive: false },
-		] as Awaited<ReturnType<typeof loadKanbanChats>>);
+	it("asks the Kanban Agent about the task, so delivery picks the task's own chat", async () => {
 		const deliver = vi.fn<DeliverInstruction>(async () => ({ delivered: true }));
 		const { port, candidate } = setup(deliver);
-		await port.askKanbanAgent(scope, candidate, block, []);
-		expect(deliver).toHaveBeenCalledWith(scope, expect.objectContaining({ target: "kanban_agent", chatId: "own" }));
+		expect(await port.askKanbanAgent(scope, candidate, block, [])).toEqual({ ok: true });
+		expect(deliver).toHaveBeenCalledWith(scope, expect.objectContaining({ target: "kanban_agent", taskId: "t" }));
 	});
 
 	it("reports a terminal Kanban Agent that is not running", async () => {

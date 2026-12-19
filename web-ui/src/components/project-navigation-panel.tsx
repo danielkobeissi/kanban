@@ -1,8 +1,8 @@
 import * as Collapsible from "@radix-ui/react-collapsible";
-import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { ChevronDown, ChevronUp, Ellipsis, ExternalLink, Info, Lightbulb, Plus, X } from "lucide-react";
+import { BookKey, ChevronDown, ChevronUp, ExternalLink, Info, Lightbulb, Plus, Trash2, X } from "lucide-react";
 import { type MouseEvent as ReactMouseEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { canShowFeaturebaseFeedbackButton } from "@/components/featurebase-feedback-button";
+import { ProjectIndicationsDialog } from "@/components/project-indications-dialog";
 import { Button } from "@/components/ui/button";
 import { ClineIcon } from "@/components/ui/cline-icon";
 import { cn } from "@/components/ui/cn";
@@ -92,6 +92,7 @@ export function ProjectNavigationPanel({
 	});
 
 	const [pendingProjectRemoval, setPendingProjectRemoval] = useState<RuntimeProjectSummary | null>(null);
+	const [indicationsProject, setIndicationsProject] = useState<RuntimeProjectSummary | null>(null);
 	const isProjectRemovalPending = pendingProjectRemoval !== null && removingProjectId === pendingProjectRemoval.id;
 	const pendingProjectTaskCount = pendingProjectRemoval
 		? pendingProjectRemoval.taskCounts.backlog +
@@ -378,6 +379,7 @@ export function ProjectNavigationPanel({
 									}
 									setPendingProjectRemoval(found);
 								}}
+								onOpenIndications={() => setIndicationsProject(project)}
 							/>
 						))}
 
@@ -475,6 +477,13 @@ export function ProjectNavigationPanel({
 					</AlertDialogAction>
 				</AlertDialogFooter>
 			</AlertDialog>
+			{indicationsProject ? (
+				<ProjectIndicationsDialog
+					projectId={indicationsProject.id}
+					projectName={indicationsProject.name}
+					onClose={() => setIndicationsProject(null)}
+				/>
+			) : null}
 		</aside>
 	);
 }
@@ -694,17 +703,18 @@ function ProjectRow({
 	removingProjectId,
 	onSelect,
 	onRemove,
+	onOpenIndications,
 }: {
 	project: RuntimeProjectSummary;
 	isCurrent: boolean;
 	removingProjectId: string | null;
 	onSelect: (id: string) => void;
 	onRemove: (id: string) => void;
+	onOpenIndications: () => void;
 }): React.ReactElement {
 	const displayPath = formatPathForDisplay(project.path);
 	const isRemovingProject = removingProjectId === project.id;
 	const hasAnyProjectRemoval = removingProjectId !== null;
-	const [isMenuOpen, setIsMenuOpen] = useState(false);
 	const taskCountBadges: TaskCountBadge[] = [
 		{
 			id: "backlog",
@@ -735,6 +745,8 @@ function ProjectRow({
 			count: project.taskCounts.trash,
 		},
 	].filter((item) => item.count > 0);
+	// `cn` does not merge classes, so these mark what must win over the button's own size and color.
+	const actionButtonClassName = isCurrent ? "text-accent-fg! hover:bg-accent-fg/20 active:bg-accent-fg/30" : undefined;
 
 	return (
 		<div
@@ -756,13 +768,45 @@ function ProjectRow({
 			}}
 		>
 			<div className="flex-1 min-w-0">
-				<div
-					className={cn(
-						"font-medium whitespace-nowrap overflow-hidden text-ellipsis text-sm",
-						isCurrent ? "text-accent-fg" : "text-text-primary",
-					)}
-				>
-					{project.name}
+				<div className="flex items-center">
+					<div
+						className={cn(
+							"flex-1 min-w-0 font-medium whitespace-nowrap overflow-hidden text-ellipsis text-sm",
+							isCurrent ? "text-accent-fg" : "text-text-primary",
+						)}
+					>
+						{project.name}
+					</div>
+					<div className="flex items-center shrink-0">
+						<Button
+							variant="ghost"
+							size="sm"
+							icon={<BookKey size={14} />}
+							className={cn("h-6! w-6! px-0!", actionButtonClassName)}
+							title="Indications"
+							aria-label={`Indications for ${project.name}`}
+							onClick={(event) => {
+								event.stopPropagation();
+								onOpenIndications();
+							}}
+							// The row selects the project on Enter and Space, which would cancel this button's click.
+							onKeyDown={(event) => event.stopPropagation()}
+						/>
+						<Button
+							variant="ghost"
+							size="sm"
+							icon={isRemovingProject ? <Spinner size={12} /> : <Trash2 size={14} />}
+							disabled={hasAnyProjectRemoval}
+							className={cn("h-6! w-6! px-0!", actionButtonClassName)}
+							title="Delete project"
+							aria-label={`Delete ${project.name}`}
+							onClick={(event) => {
+								event.stopPropagation();
+								onRemove(project.id);
+							}}
+							onKeyDown={(event) => event.stopPropagation()}
+						/>
+					</div>
 				</div>
 				<div
 					className={cn(
@@ -790,43 +834,6 @@ function ProjectRow({
 						))}
 					</div>
 				) : null}
-			</div>
-			<div className="kb-project-row-actions flex items-center" style={isMenuOpen ? { opacity: 1 } : undefined}>
-				<DropdownMenu.Root open={isMenuOpen} onOpenChange={setIsMenuOpen}>
-					<DropdownMenu.Trigger asChild>
-						<Button
-							variant="ghost"
-							size="sm"
-							icon={isRemovingProject ? <Spinner size={12} /> : <Ellipsis size={14} />}
-							disabled={hasAnyProjectRemoval && !isRemovingProject}
-							className={
-								isCurrent
-									? "text-accent-fg hover:bg-accent-fg/20 hover:text-accent-fg active:bg-accent-fg/30"
-									: undefined
-							}
-							onClick={(e) => {
-								e.stopPropagation();
-							}}
-							aria-label="Project actions"
-						/>
-					</DropdownMenu.Trigger>
-					<DropdownMenu.Portal>
-						<DropdownMenu.Content
-							side="bottom"
-							align="end"
-							sideOffset={4}
-							className="z-50 min-w-[140px] rounded-md border border-border-bright bg-surface-1 p-1 shadow-lg"
-							onCloseAutoFocus={(event) => event.preventDefault()}
-						>
-							<DropdownMenu.Item
-								className="flex items-center gap-2 rounded-sm px-2 py-1.5 text-[13px] text-status-red cursor-pointer outline-none data-[highlighted]:bg-surface-3"
-								onSelect={() => onRemove(project.id)}
-							>
-								Delete
-							</DropdownMenu.Item>
-						</DropdownMenu.Content>
-					</DropdownMenu.Portal>
-				</DropdownMenu.Root>
 			</div>
 		</div>
 	);

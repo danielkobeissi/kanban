@@ -33,6 +33,8 @@ export interface PlanTaskInput {
 	reuseExistingPlan?: boolean;
 	/** The project's rules, which the plan must follow. */
 	projectRules?: string;
+	/** The project's indications for the planner, already rendered. */
+	indicationsSection?: string;
 }
 
 /**
@@ -54,7 +56,7 @@ export async function planTask(input: PlanTaskInput): Promise<string> {
 		agentId: input.settings.agentId,
 		model: input.settings.model,
 		cwd: input.cwd,
-		prompt: buildPlannerPrompt(input.taskPrompt, input.projectRules),
+		prompt: buildPlannerPrompt(input.taskPrompt, input.projectRules, input.indicationsSection),
 	});
 	await writeTaskPlan(input.workspaceId, input.taskId, plan);
 	return buildExecutorPromptWithPlan(input.taskPrompt, plan);
@@ -109,6 +111,8 @@ export interface ReviewTaskInput {
 	settings: RuntimeWorkflowReviewerSettings;
 	/** The project's rules; the reviewer flags any the change breaks. */
 	projectRules?: string;
+	/** The project's indications for the reviewer, already rendered. */
+	indicationsSection?: string;
 }
 
 const shareReviewRun = createSharedRun<RuntimeTaskReviewResponse>();
@@ -127,6 +131,7 @@ export async function reviewTask(input: ReviewTaskInput): Promise<RuntimeTaskRev
 		diff,
 		plan,
 		projectRules: input.projectRules,
+		indicationsSection: input.indicationsSection,
 	});
 	// The prompt holds the task and its diff, so only a review of the same change is shared.
 	return await shareReviewRun(`${input.workspaceId}:${input.taskId}:${prompt}`, async () => {

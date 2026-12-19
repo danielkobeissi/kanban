@@ -23,11 +23,15 @@ import {
 	type ClineSdkToolApprovalResult,
 	type ClineSdkUserInstructionService,
 	createClineSdkSessionHost,
+	listClineSdkSessionIdsOnDisk,
+	removeClineSdkSessionFromDisk,
 } from "./sdk-runtime-boundary";
 
 export { CLINE_MODEL_CATALOG_DEFAULTS } from "./sdk-provider-boundary";
 
 const DEFAULT_CLINE_MAX_CONSECUTIVE_MISTAKES = 6;
+// The SDK lists only the 200 latest by default, which would hide older chats.
+const MAX_LISTED_SESSIONS = 10_000;
 
 interface ClineSessionHostBoundary {
 	start(input: ClineSdkStartSessionInput): Promise<{ sessionId: string; result?: unknown }>;
@@ -37,7 +41,7 @@ interface ClineSessionHostBoundary {
 	delete(sessionId: string): Promise<boolean>;
 	dispose(reason?: string): Promise<void>;
 	get(sessionId: string): Promise<ClineSdkSessionRecord | undefined>;
-	list(limit?: number): Promise<ClineSdkSessionRecord[]>;
+	list(limit?: number, options?: { hydrate?: boolean }): Promise<ClineSdkSessionRecord[]>;
 	update?(
 		sessionId: string,
 		updates: {
@@ -116,6 +120,7 @@ export interface ClineSessionRuntime {
 	resumeTaskSession(taskId: string): Promise<ClinePersistedTaskSessionSnapshot | null>;
 	stopTaskSession(taskId: string): Promise<void>;
 	abortTaskSession(taskId: string): Promise<void>;
+	/** Rejects when a saved conversation could not be deleted. */
 	clearTaskSessions(taskId: string): Promise<void>;
 	getTaskSessionId(taskId: string): string | null;
 	getTaskProviderId(taskId: string): string | null;
@@ -128,6 +133,8 @@ export interface CreateInMemoryClineSessionRuntimeOptions {
 	onTaskEvent?: (taskId: string, event: unknown) => void;
 	createSessionHost?: () => Promise<ClineSessionHostBoundary>;
 	createMcpRuntimeService?: () => ClineMcpRuntimeService;
+	listSessionIdsOnDisk?: () => Promise<string[]>;
+	removeSessionFromDisk?: (sessionId: string) => Promise<void>;
 }
 
 // Best-effort: write the Kanban task title to the SDK session metadata so external session
@@ -151,6 +158,8 @@ export class InMemoryClineSessionRuntime implements ClineSessionRuntime {
 	private readonly onTaskEvent: ((taskId: string, event: unknown) => void) | null;
 	private readonly createSessionHost: () => Promise<ClineSessionHostBoundary>;
 	private readonly clineMcpRuntimeService: ClineMcpRuntimeService;
+	private readonly listSessionIdsOnDisk: () => Promise<string[]>;
+	private readonly removeSessionFromDisk: (sessionId: string) => Promise<void>;
 	private readonly sessionIdByTaskId = new Map<string, string>();
 	private readonly taskIdBySessionId = new Map<string, string>();
 	private readonly lastStartRequestByTaskId = new Map<
@@ -164,6 +173,8 @@ export class InMemoryClineSessionRuntime implements ClineSessionRuntime {
 		installModelRequestStallGuard();
 		this.onTaskEvent = options.onTaskEvent ?? null;
 		this.createSessionHost = options.createSessionHost ?? createClineSdkSessionHost;
+		this.listSessionIdsOnDisk = options.listSessionIdsOnDisk ?? listClineSdkSessionIdsOnDisk;
+		this.removeSessionFromDisk = options.removeSessionFromDisk ?? removeClineSdkSessionFromDisk;
 		const createMcpRuntimeService = options.createMcpRuntimeService ?? createClineMcpRuntimeService;
 		this.clineMcpRuntimeService = createMcpRuntimeService();
 	}
@@ -386,23 +397,28 @@ export class InMemoryClineSessionRuntime implements ClineSessionRuntime {
 
 	async clearTaskSessions(taskId: string): Promise<void> {
 		const sessionHost = await this.ensureSessionHost();
-		const sessionIdPrefix = buildSessionIdPrefix(taskId);
-		const records = await sessionHost.list();
-		const matchingSessionIds = new Set(
-			records.filter((record) => record.sessionId.startsWith(sessionIdPrefix)).map((record) => record.sessionId),
-		);
+		const records = await this.listPersistedTaskSessionRecords(taskId, sessionHost);
+		const matchingSessionIds = new Set(records.map((record) => record.sessionId));
 		const activeSessionId = this.sessionIdByTaskId.get(taskId);
 		if (activeSessionId) {
 			matchingSessionIds.add(activeSessionId);
 			await sessionHost.abort(activeSessionId).catch(() => undefined);
 		}
 
+		const failures: unknown[] = [];
 		for (const sessionId of matchingSessionIds) {
-			await sessionHost.delete(sessionId).catch(() => false);
+			// Without node:sqlite (Node before 22) the SDK finds no session to delete and leaves its files.
+			const isDeleted = await sessionHost.delete(sessionId).catch(() => false);
+			if (!isDeleted) {
+				await this.removeSessionFromDisk(sessionId).catch((error: unknown) => failures.push(error));
+			}
 			this.taskIdBySessionId.delete(sessionId);
 		}
 		this.clearTaskSessionBinding(taskId);
 		await this.releaseTaskMcpToolBundle(taskId);
+		if (failures.length > 0) {
+			throw failures[0];
+		}
 	}
 
 	getTaskSessionId(taskId: string): string | null {
@@ -507,16 +523,33 @@ export class InMemoryClineSessionRuntime implements ClineSessionRuntime {
 			}
 		}
 
+		const records = await this.listPersistedTaskSessionRecords(taskId, sessionHost);
+		const [latestRecord] = records.sort((left, right) => {
+			const leftTimestamp = Date.parse(left.updatedAt || left.startedAt);
+			const rightTimestamp = Date.parse(right.updatedAt || right.startedAt);
+			return rightTimestamp - leftTimestamp;
+		});
+		return latestRecord ?? null;
+	}
+
+	private async listPersistedTaskSessionRecords(
+		taskId: string,
+		sessionHost: ClineSessionHostBoundary,
+	): Promise<ClineSdkSessionRecord[]> {
 		const sessionIdPrefix = buildSessionIdPrefix(taskId);
-		const records: ClineSdkSessionRecord[] = await sessionHost.list();
-		const matchingRecord = records
-			.filter((record: ClineSdkSessionRecord) => record.sessionId.startsWith(sessionIdPrefix))
-			.sort((left: ClineSdkSessionRecord, right: ClineSdkSessionRecord) => {
-				const leftTimestamp = Date.parse(left.updatedAt || left.startedAt);
-				const rightTimestamp = Date.parse(right.updatedAt || right.startedAt);
-				return rightTimestamp - leftTimestamp;
-			})[0];
-		return matchingRecord ?? null;
+		// Hydrating reads every saved conversation to infer a display title, which takes seconds.
+		const [listedRecords, sessionIdsOnDisk] = await Promise.all([
+			sessionHost.list(MAX_LISTED_SESSIONS, { hydrate: false }),
+			this.listSessionIdsOnDisk(),
+		]);
+		const records = listedRecords.filter((record) => record.sessionId.startsWith(sessionIdPrefix));
+		const listedIds = new Set(records.map((record) => record.sessionId));
+		const unlistedRecords = await Promise.all(
+			sessionIdsOnDisk
+				.filter((sessionId) => sessionId.startsWith(sessionIdPrefix) && !listedIds.has(sessionId))
+				.map(async (sessionId) => await sessionHost.get(sessionId).catch(() => undefined)),
+		);
+		return [...records, ...unlistedRecords.filter((record) => record !== undefined)];
 	}
 
 	private async ensureSessionHost(): Promise<ClineSessionHostBoundary> {

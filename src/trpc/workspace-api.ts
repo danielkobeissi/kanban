@@ -1,30 +1,48 @@
 import { TRPCError } from "@trpc/server";
 import type { ClineTaskSessionService } from "../cline-sdk/cline-task-session-service";
-import type {
-	RuntimeGitCheckoutResponse,
-	RuntimeGitDiscardResponse,
-	RuntimeGitSummaryResponse,
-	RuntimeGitSyncAction,
-	RuntimeGitSyncResponse,
-	RuntimeTaskCommitLandedResponse,
-	RuntimeTaskCommitResponse,
-	RuntimeTaskSessionSummary,
-	RuntimeTaskStateBeforeHooksResponse,
-	RuntimeWorkspaceChangesMode,
-	RuntimeWorkspaceFileSearchResponse,
-	RuntimeWorkspaceStateResponse,
+import {
+	type RuntimeAgentId,
+	type RuntimeGitCheckoutResponse,
+	type RuntimeGitDiscardResponse,
+	type RuntimeGitSummaryResponse,
+	type RuntimeGitSyncAction,
+	type RuntimeGitSyncResponse,
+	type RuntimeTaskCommitLandedResponse,
+	type RuntimeTaskCommitResponse,
+	type RuntimeTaskSessionSummary,
+	type RuntimeTaskStateBeforeHooksResponse,
+	type RuntimeWorkspaceChangesMode,
+	type RuntimeWorkspaceFileSearchResponse,
+	type RuntimeWorkspaceStateResponse,
+	runtimeAgentIdSchema,
 } from "../core/api-contract";
 import {
 	parseGitCheckoutRequest,
 	parseWorktreeDeleteRequest,
 	parseWorktreeEnsureRequest,
 } from "../core/api-validation";
+import { createHomeAgentSessionId } from "../core/home-agent-session";
+import { EARLIER_TASKS_CHAT_ID } from "../core/task-board-mutations";
+import { getIndicationApprovalRegistry } from "../indications/indication-approvals";
+import {
+	checkProjectIndicationSecret,
+	loadProjectIndicationsResponse,
+	requestIndicationApproval,
+	saveProjectIndicationsResponse,
+} from "../indications/indications-api";
+import { getRuntimeIndicationScheduler } from "../indications/runtime-indication-scheduler";
 import {
 	activateKanbanChat,
+	createKanbanChatGroup,
+	deleteKanbanChat,
+	deleteKanbanChatGroup,
 	loadKanbanChatMessages,
 	loadKanbanChats,
+	moveKanbanChat,
+	renameKanbanChat,
 	saveWorkspaceState,
 	startKanbanChat,
+	updateKanbanChatGroup,
 	WorkspaceStateConflictError,
 } from "../state/workspace-state";
 import type { TerminalSessionManager } from "../terminal/session-manager";
@@ -56,6 +74,7 @@ export interface CreateWorkspaceApiDependencies {
 	}) => Promise<ClineTaskSessionService>;
 	broadcastRuntimeWorkspaceStateUpdated: (workspaceId: string, workspacePath: string) => Promise<void> | void;
 	broadcastRuntimeProjectsUpdated: (preferredCurrentProjectId: string | null) => Promise<void> | void;
+	broadcastTaskChatCleared?: (workspaceId: string, taskId: string) => void;
 	buildWorkspaceStateSnapshot: (workspaceId: string, workspacePath: string) => Promise<RuntimeWorkspaceStateResponse>;
 	/** Runs the user's task state hooks; left out, no hooks run. */
 	taskStateHooks?: TaskStateHookService;
@@ -348,6 +367,35 @@ export function createWorkspaceApi(deps: CreateWorkspaceApiDependencies): Runtim
 				taskId: body.taskId,
 			});
 		},
+		loadIndications: async (workspaceScope) => {
+			return await loadProjectIndicationsResponse(workspaceScope.workspaceId);
+		},
+		saveIndications: async (workspaceScope, input) => {
+			return await saveProjectIndicationsResponse(workspaceScope.workspaceId, input);
+		},
+		checkIndicationSecret: async (workspaceScope, input) => {
+			return await checkProjectIndicationSecret(workspaceScope.workspaceId, input);
+		},
+		requestIndicationApproval: async (workspaceScope, input) => {
+			return await requestIndicationApproval(workspaceScope.workspaceId, input);
+		},
+		listIndicationApprovals: (workspaceScope) => {
+			return getIndicationApprovalRegistry().list(workspaceScope.workspaceId);
+		},
+		decideIndicationApproval: (workspaceScope, input) => {
+			return getIndicationApprovalRegistry().decide(workspaceScope.workspaceId, input.approvalId, input.approved);
+		},
+		runIndicationNow: async (workspaceScope, input) => {
+			try {
+				const run = await getRuntimeIndicationScheduler().runNow(
+					{ workspaceId: workspaceScope.workspaceId, repoPath: workspaceScope.workspacePath },
+					input.indicationId,
+				);
+				return { ok: run.outcome === "started", run, ...(run.message ? { error: run.message } : {}) };
+			} catch (error) {
+				return { ok: false, run: null, error: error instanceof Error ? error.message : String(error) };
+			}
+		},
 		runTaskStateBeforeHooks: async (workspaceScope, input) => {
 			const hooks = deps.taskStateHooks;
 			if (!hooks) {
@@ -450,17 +498,59 @@ export function createWorkspaceApi(deps: CreateWorkspaceApiDependencies): Runtim
 		loadKanbanChatMessages: async (workspaceScope, input) => ({
 			messages: await loadKanbanChatMessages(workspaceScope.workspacePath, input.chatId),
 		}),
-		loadKanbanChats: async (workspaceScope) => ({
-			chats: await loadKanbanChats(workspaceScope.workspacePath),
-		}),
+		loadKanbanChats: async (workspaceScope) => await loadKanbanChats(workspaceScope.workspacePath),
 		activateKanbanChat: async (workspaceScope, input) => {
 			await activateKanbanChat(workspaceScope.workspacePath, input.chatId);
-			return { chats: await loadKanbanChats(workspaceScope.workspacePath) };
+			return await loadKanbanChats(workspaceScope.workspacePath);
+		},
+		renameKanbanChat: async (workspaceScope, input) => {
+			await renameKanbanChat(workspaceScope.workspacePath, input.chatId, input.title);
+			return await loadKanbanChats(workspaceScope.workspacePath);
+		},
+		moveKanbanChat: async (workspaceScope, input) => {
+			await moveKanbanChat(workspaceScope.workspacePath, input.chatId, input.groupId);
+			return await loadKanbanChats(workspaceScope.workspacePath);
+		},
+		createKanbanChatGroup: async (workspaceScope, input) => {
+			await createKanbanChatGroup(workspaceScope.workspacePath, input);
+			return await loadKanbanChats(workspaceScope.workspacePath);
+		},
+		updateKanbanChatGroup: async (workspaceScope, input) => {
+			await updateKanbanChatGroup(workspaceScope.workspacePath, input);
+			return await loadKanbanChats(workspaceScope.workspacePath);
+		},
+		deleteKanbanChatGroup: async (workspaceScope, input) => {
+			await deleteKanbanChatGroup(workspaceScope.workspacePath, input.groupId);
+			return await loadKanbanChats(workspaceScope.workspacePath);
+		},
+		deleteKanbanChat: async (workspaceScope, input) => {
+			const history = await loadKanbanChats(workspaceScope.workspacePath);
+			const chat = history.chats.find((candidate) => candidate.id === input.chatId);
+			// "Earlier tasks" is no chat: having no session id there does not mean the shared session.
+			if (!chat || chat.id === EARLIER_TASKS_CHAT_ID) {
+				return history;
+			}
+			const toSessionId = (agentId: RuntimeAgentId) =>
+				createHomeAgentSessionId(workspaceScope.workspaceId, agentId, chat.sessionChatId ?? undefined);
+			const terminalManager = await deps.ensureTerminalManagerForWorkspace(
+				workspaceScope.workspaceId,
+				workspaceScope.workspacePath,
+			);
+			// The chat may have been used with several agents, when the selected one changed.
+			for (const agentId of runtimeAgentIdSchema.options) {
+				terminalManager.stopTaskSession(toSessionId(agentId));
+			}
+			// First, so that the chat stays listed, to try again, when its conversation cannot be deleted.
+			const clineTaskSessionService = await deps.getScopedClineTaskSessionService(workspaceScope);
+			await clineTaskSessionService.deleteTaskSession(toSessionId("cline"));
+			await deleteKanbanChat(workspaceScope.workspacePath, chat.id);
+			deps.broadcastTaskChatCleared?.(workspaceScope.workspaceId, toSessionId("cline"));
+			return await loadKanbanChats(workspaceScope.workspacePath);
 		},
 		startKanbanChat: async (workspaceScope, input) => {
 			// The session keeps its own conversation, so there are no messages to save.
 			await startKanbanChat(workspaceScope.workspacePath, [], input ?? {});
-			return { chats: await loadKanbanChats(workspaceScope.workspacePath) };
+			return await loadKanbanChats(workspaceScope.workspacePath);
 		},
 		loadState: async (workspaceScope) => {
 			const snapshot = await deps.buildWorkspaceStateSnapshot(

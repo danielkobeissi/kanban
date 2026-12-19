@@ -44,6 +44,22 @@ function createEntry(taskId: string): ClineTaskSessionEntry {
 }
 
 describe("InMemoryClineMessageRepository", () => {
+	it("hides secret values in messages it emits and lists, without changing the stored message", () => {
+		const repository = createInMemoryClineMessageRepository({
+			redactText: (text) => text.replaceAll("hunter2-secret", "[REDACTED:PW]"),
+		});
+		const entry = createEntry("task-1");
+		const message = createMessage("task-1", "assistant", "the password is hunter2-secret");
+		entry.messages.push(message);
+		repository.setTaskEntry("task-1", entry);
+		const emitted: string[] = [];
+		repository.onMessage((_taskId, next) => emitted.push(next.content));
+		repository.emitMessage("task-1", message);
+		expect(emitted).toEqual(["the password is [REDACTED:PW]"]);
+		expect(repository.listMessages("task-1")[0]?.content).toBe("the password is [REDACTED:PW]");
+		expect(message.content).toBe("the password is hunter2-secret");
+	});
+
 	it("hydrates persisted SDK history into Kanban chat messages and caches the result", async () => {
 		const repository = createInMemoryClineMessageRepository();
 		const loadPersistedSession = vi.fn(async () =>

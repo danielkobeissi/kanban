@@ -804,6 +804,86 @@ describe("InMemoryClineSessionRuntime", () => {
 		expect(fakeHost.readMessages).toHaveBeenCalledWith("task-1-newer");
 	});
 
+	it("finds saved sessions that the SDK does not list", async () => {
+		const savedRecord = createPersistedRecord({
+			sessionId: "task-1-saved",
+			status: "completed",
+			startedAt: "2026-03-17T10:00:00.000Z",
+			updatedAt: "2026-03-17T10:05:00.000Z",
+		});
+		const fakeHost = {
+			start: vi.fn(async () => ({ sessionId: "session-1" })),
+			send: vi.fn(async () => ({})),
+			stop: vi.fn(async () => {}),
+			abort: vi.fn(async () => {}),
+			delete: vi.fn(async () => true),
+			dispose: vi.fn(async () => {}),
+			get: vi.fn(async (sessionId: string) => {
+				if (sessionId === "task-1-unreadable") {
+					throw new Error("unreadable");
+				}
+				return sessionId === savedRecord.sessionId ? savedRecord : undefined;
+			}),
+			// What the SDK returns on Node versions without node:sqlite.
+			list: vi.fn(async () => []),
+			readMessages: vi.fn(async () => [{ role: "user" as const, content: "Saved prompt" }]),
+			subscribe: vi.fn(() => () => {}),
+		};
+		const runtime = createInMemoryClineSessionRuntime({
+			createSessionHost: async () => fakeHost,
+			createMcpRuntimeService: createNoopMcpRuntimeService,
+			listSessionIdsOnDisk: async () => ["task-1-unreadable", "task-1-saved", "task-2-saved"],
+		});
+
+		const snapshot = await runtime.readPersistedTaskSession("task-1");
+
+		expect(snapshot?.record.sessionId).toBe("task-1-saved");
+		expect(snapshot?.messages).toEqual([{ role: "user", content: "Saved prompt" }]);
+		expect(fakeHost.get).not.toHaveBeenCalledWith("task-2-saved");
+		// Hydrating reads every saved conversation, which makes opening a chat take seconds.
+		expect(fakeHost.list).toHaveBeenCalledWith(expect.any(Number), { hydrate: false });
+
+		await runtime.clearTaskSessions("task-1");
+		expect(fakeHost.delete).toHaveBeenCalledWith("task-1-saved");
+		expect(fakeHost.delete).not.toHaveBeenCalledWith("task-2-saved");
+	});
+
+	// Without node:sqlite (Node before 22) the SDK deletes nothing, and the conversation would stay.
+	it("removes the files of a session the SDK could not delete, and says when that fails too", async () => {
+		const fakeHost = {
+			start: vi.fn(async () => ({ sessionId: "unused", result: {} })),
+			send: vi.fn(async () => ({})),
+			stop: vi.fn(async () => {}),
+			abort: vi.fn(async () => {}),
+			delete: vi.fn(async (sessionId: string) => sessionId === "task-1-deleted"),
+			dispose: vi.fn(async () => {}),
+			get: vi.fn(async (sessionId: string) =>
+				createPersistedRecord({
+					sessionId,
+					status: "completed",
+					startedAt: "2026-03-17T10:00:00.000Z",
+					updatedAt: "2026-03-17T10:05:00.000Z",
+				}),
+			),
+			list: vi.fn(async () => []),
+			readMessages: vi.fn(async () => []),
+			subscribe: vi.fn(() => () => {}),
+		};
+		const removeSessionFromDisk = vi.fn(async (_sessionId: string) => {});
+		const runtime = createInMemoryClineSessionRuntime({
+			createSessionHost: async () => fakeHost,
+			createMcpRuntimeService: createNoopMcpRuntimeService,
+			listSessionIdsOnDisk: async () => ["task-1-deleted", "task-1-left", "task-2-left"],
+			removeSessionFromDisk,
+		});
+
+		await runtime.clearTaskSessions("task-1");
+		expect(removeSessionFromDisk.mock.calls).toEqual([["task-1-left"]]);
+
+		removeSessionFromDisk.mockRejectedValueOnce(new Error("file in use"));
+		await expect(runtime.clearTaskSessions("task-1")).rejects.toThrow("file in use");
+	});
+
 	it("rebinds a task id to the latest persisted SDK session before resuming sends", async () => {
 		const fakeHost = {
 			start: vi.fn(async (input: { config?: { sessionId?: string } }) => ({

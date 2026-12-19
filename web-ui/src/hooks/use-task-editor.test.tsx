@@ -2,7 +2,7 @@ import { act, useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useTaskEditor } from "@/hooks/use-task-editor";
+import { type CreateTasksOptions, useTaskEditor } from "@/hooks/use-task-editor";
 import type { RuntimeAgentId, RuntimeTaskClineSettings } from "@/runtime/types";
 import type { BoardCard, BoardData, TaskAutoReviewMode, TaskImage } from "@/types";
 
@@ -47,7 +47,7 @@ interface HookSnapshot {
 	isEditTaskStartInPlanModeDisabled: boolean;
 	handleOpenCreateTask: () => void;
 	handleCreateTask: (options?: { keepDialogOpen?: boolean }) => string | null;
-	handleCreateTasks: (prompts: string[], options?: { keepDialogOpen?: boolean }) => string[];
+	handleCreateTasks: (prompts: string[], options?: CreateTasksOptions) => string[];
 	setNewTaskPrompt: (value: string) => void;
 	setNewTaskImages: (value: TaskImage[]) => void;
 	handleOpenEditTask: (task: BoardCard) => void;
@@ -474,5 +474,37 @@ describe("useTaskEditor", () => {
 				reasoningEffort: "medium",
 			});
 		}
+	});
+
+	it("puts tasks created together in one group, and a task created alone in none", async () => {
+		let latestSnapshot: HookSnapshot | null = null;
+		await act(async () => {
+			root.render(
+				<HookHarness
+					initialBoard={createBoard()}
+					onSnapshot={(snapshot) => {
+						latestSnapshot = snapshot;
+					}}
+				/>,
+			);
+		});
+
+		for (const [prompts, groupName] of [
+			[["Task A", "Task B"], "Login work"],
+			[["Task C", "Task D"], ""],
+			[["Task E"], ""],
+		] as const) {
+			await act(async () => {
+				requireSnapshot(latestSnapshot).handleCreateTasks([...prompts], { groupName });
+			});
+		}
+
+		const cards = requireSnapshot(latestSnapshot).board.columns[0]?.cards ?? [];
+		const groupOf = (prompt: string) => cards.find((card) => card.prompt === prompt)?.group;
+		expect(groupOf("Task A")?.name).toBe("Login work");
+		expect(groupOf("Task B")).toEqual(groupOf("Task A"));
+		expect(groupOf("Task C")?.name).toBe("Group 1");
+		expect(groupOf("Task D")).toEqual(groupOf("Task C"));
+		expect(groupOf("Task E")).toBeUndefined();
 	});
 });

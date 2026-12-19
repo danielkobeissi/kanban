@@ -1163,4 +1163,128 @@ describe("ClineAgentChatPanel", () => {
 		expect(container.textContent).not.toContain("Open PR");
 		expect(container.textContent).toContain("Move Card To Done");
 	});
+
+	describe("replying to a message", () => {
+		const conversation: ClineChatMessage[] = [
+			{ id: "user-1", role: "user", content: "Which cache?", createdAt: 1 },
+			{ id: "assistant-1", role: "assistant", content: "Use Redis.\n\nOr Valkey.", createdAt: 2 },
+			{ id: "status-1", role: "status", content: "Paused", createdAt: 3 },
+		];
+
+		async function renderConversation(
+			onSendMessage = vi.fn(async () => ({ ok: true })),
+			taskId = "task-1",
+		): Promise<typeof onSendMessage> {
+			await act(async () => {
+				renderPanel(
+					root,
+					<ClineAgentChatPanel
+						taskId={taskId}
+						summary={createSummary("idle")}
+						onSendMessage={onSendMessage}
+						incomingMessages={conversation}
+					/>,
+				);
+			});
+			return onSendMessage;
+		}
+
+		const replyButtons = () =>
+			Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Reply to message"]'));
+		const cancelReplyButton = () => container.querySelector<HTMLButtonElement>('[aria-label="Cancel reply"]');
+		const textarea = () => container.querySelector("textarea") as HTMLTextAreaElement;
+
+		async function typeAndSend(text: string): Promise<void> {
+			await act(async () => {
+				Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(textarea(), text);
+				textarea().dispatchEvent(new Event("input", { bubbles: true }));
+			});
+			await act(async () => {
+				textarea().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+			});
+		}
+
+		it("quotes the message above the composer and sends the quote with the reply", async () => {
+			const onSendMessage = await renderConversation();
+			expect(replyButtons()).toHaveLength(2);
+
+			await act(async () => replyButtons()[1]?.click());
+			expect(cancelReplyButton()?.parentElement?.textContent).toContain("Use Redis.");
+			expect(document.activeElement).toBe(textarea());
+
+			await typeAndSend("why?");
+			expect(onSendMessage).toHaveBeenCalledWith(
+				"task-1",
+				'why?\n\n<replying_to role="assistant">\nUse Redis.\n\nOr Valkey.\n</replying_to>',
+				{ mode: "act" },
+			);
+			expect(cancelReplyButton()).toBeNull();
+		});
+
+		it("keeps the quote when sending fails", async () => {
+			await renderConversation(vi.fn(async () => ({ ok: false })));
+			await act(async () => replyButtons()[0]?.click());
+			await typeAndSend("why?");
+			expect(cancelReplyButton()).not.toBeNull();
+		});
+
+		it("drops the quote on Escape and when the task changes", async () => {
+			const onSendMessage = await renderConversation();
+			await act(async () => replyButtons()[0]?.click());
+			await act(async () => {
+				textarea().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+			});
+			expect(cancelReplyButton()).toBeNull();
+
+			await act(async () => replyButtons()[0]?.click());
+			expect(cancelReplyButton()).not.toBeNull();
+			await renderConversation(onSendMessage, "task-2");
+			expect(cancelReplyButton()).toBeNull();
+		});
+
+		it("offers to reply to text selected within one message only", async () => {
+			// jsdom has no layout, so it leaves this out.
+			Range.prototype.getBoundingClientRect = () => ({ top: 50, left: 10, width: 20 }) as DOMRect;
+			await renderConversation();
+			const [first, second] = Array.from(container.querySelectorAll("[data-chat-message-role=assistant] p"));
+			const question = container.querySelector("[data-chat-message-role=user] div");
+			const select = async (start: Node, startOffset: number, end: Node, endOffset: number) => {
+				await act(async () => {
+					window.getSelection()?.setBaseAndExtent(start, startOffset, end, endOffset);
+					document.dispatchEvent(new Event("pointerup"));
+				});
+			};
+			const floatingButton = () =>
+				Array.from(document.body.querySelectorAll("button")).find((button) => button.textContent === "Reply");
+			if (!first?.firstChild || !second?.firstChild || !question?.firstChild) {
+				throw new Error("Expected the conversation to render.");
+			}
+
+			await select(question.firstChild, 0, second.firstChild, 2);
+			expect(floatingButton()).toBeUndefined();
+
+			await select(first.firstChild, 4, first.firstChild, 9);
+			await act(async () => floatingButton()?.click());
+			expect(cancelReplyButton()?.parentElement?.textContent).toBe("AgentRedis");
+			expect(floatingButton()).toBeUndefined();
+		});
+
+		it("shows a sent reply as a quote followed by the text", async () => {
+			const content = 'why?\n\n<replying_to role="assistant">\nUse Redis.\n</replying_to>';
+			await act(async () => {
+				renderPanel(
+					root,
+					<ClineAgentChatPanel
+						taskId="task-1"
+						summary={createSummary("idle")}
+						incomingMessages={[{ id: "user-2", role: "user", content, createdAt: 4 }]}
+					/>,
+				);
+			});
+			const bubble = container.querySelector("[data-chat-message-role=user]");
+			expect(bubble?.querySelector("blockquote")?.textContent).toBe("AgentUse Redis.");
+			expect(bubble?.textContent).toBe("AgentUse Redis.why?");
+			expect(replyButtons()).toHaveLength(0);
+		});
+	});
 });

@@ -10,9 +10,7 @@ import type {
 	RuntimeTaskSessionSummary,
 	RuntimeWorkspaceStateResponse,
 } from "../core/api-contract";
-import { createHomeAgentSessionId } from "../core/home-agent-session";
 import { getAgentInboxPolicy, readAgentInboxState } from "../state/agent-coordination-store";
-import { loadKanbanChats } from "../state/workspace-state";
 import type { RuntimeTrpcContext } from "../trpc/app-router";
 import { KANBAN_AGENT_RECIPIENT_ID } from "../workflow/agent-inbox";
 import { isAwaitingApproval } from "../workflow/agent-instruction-delivery";
@@ -164,27 +162,13 @@ export function createTaskOrchestratorPort(deps: TaskOrchestratorPortDependencie
 				tried: tried.map((kind) => ACTION_LABELS[kind]),
 				lastMessage: candidate.summary?.latestHookActivity?.finalMessage ?? null,
 			});
-			// What is sent becomes part of that agent's conversation, so it only goes to the chat the task
-			// belongs to. Tasks without a known chat belong to the shared session.
-			const [card, chats] = await Promise.all([
-				loadCard(scope, candidate.taskId),
-				loadKanbanChats(scope.workspacePath),
-			]);
-			const chatId = chats.find((chat) => chat.id === card?.chatId)?.sessionChatId ?? null;
+			// Delivery picks the chat the task belongs to, and resumes it when it has no session.
 			const result = await deps.deliverInstruction(scope, {
 				target: "kanban_agent",
 				taskId: candidate.taskId,
 				text,
-				chatId,
 			});
-			if (result.delivered) {
-				return { ok: true };
-			}
-			if (result.code !== "not_running" || (await deps.getSelectedAgentId(scope)) !== "cline") {
-				return { ok: false, error: result.reason };
-			}
-			const sessionId = createHomeAgentSessionId(scope.workspaceId, "cline", chatId ?? undefined);
-			return await continueClineChat(scope, sessionId, text);
+			return result.delivered ? { ok: true } : { ok: false, error: result.reason };
 		},
 	};
 }

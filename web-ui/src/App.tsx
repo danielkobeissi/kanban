@@ -1,6 +1,7 @@
 // Main React composition root for the browser app.
 // Keep this file focused on wiring top-level hooks and surfaces together, and
 // push runtime-specific orchestration down into hooks and service modules.
+import { getNextTaskGroupName } from "@runtime-task-state";
 import { FolderOpen } from "lucide-react";
 import type { ReactElement } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -12,6 +13,7 @@ import { ClearTrashDialog } from "@/components/clear-trash-dialog";
 import { DebugDialog } from "@/components/debug-dialog";
 import { AgentTerminalPanel } from "@/components/detail-panels/agent-terminal-panel";
 import { GitHistoryView } from "@/components/git-history-view";
+import { IndicationApprovalDialog } from "@/components/indication-approval-dialog";
 import { KanbanBoard } from "@/components/kanban-board";
 import { KanbanChatBoardBanner } from "@/components/kanban-chats/kanban-chat-board-banner";
 import { OrchestratorProvider } from "@/components/orchestrator-context";
@@ -119,6 +121,7 @@ export default function App(): ReactElement {
 		isRuntimeDisconnected,
 		hasReceivedSnapshot,
 		isAutomationLeader,
+		indicationApprovals,
 		navigationCurrentProjectId,
 		removingProjectId,
 		hasNoProjects,
@@ -1165,6 +1168,7 @@ export default function App(): ReactElement {
 								) : null}
 							</div>
 						</div>
+						<IndicationApprovalDialog workspaceId={currentProjectId} streamedApprovals={indicationApprovals} />
 						<RuntimeSettingsDialog
 							open={isSettingsOpen}
 							workspaceId={settingsWorkspaceId}
@@ -1202,6 +1206,7 @@ export default function App(): ReactElement {
 							onCreateStartAndOpen={handleCreateStartAndOpenTask}
 							onCreateMultiple={handleCreateTasks}
 							onCreateAndStartMultiple={handleCreateAndStartTasks}
+							nextGroupName={getNextTaskGroupName(board)}
 							startInPlanMode={newTaskStartInPlanMode}
 							onStartInPlanModeChange={setNewTaskStartInPlanMode}
 							startInPlanModeDisabled={isNewTaskStartInPlanModeDisabled}

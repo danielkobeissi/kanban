@@ -1,4 +1,4 @@
-import { accessSync, constants } from "node:fs";
+import { accessSync, constants, readdirSync } from "node:fs";
 import { delimiter, join } from "node:path";
 
 function canAccessPath(path: string): boolean {
@@ -17,6 +17,43 @@ function getWindowsExecutableCandidates(binary: string): string[] {
 		return [binary];
 	}
 	return [binary, ...pathext.map((extension) => `${binary}${extension}`)];
+}
+
+// On Windows a failed file check costs about 0.5 ms, and looking for every agent makes hundreds of
+// them, which froze the runtime for 300 ms each time the settings were loaded. Listing the
+// folders once takes about 10 ms. Kept just long enough to serve one round of lookups, so that a
+// newly installed agent shows up right away.
+const WINDOWS_PATH_LISTING_TTL_MS = 1_000;
+
+interface WindowsPathListing {
+	path: string;
+	expiresAt: number;
+	fileNames: Set<string>;
+	/** Folders that exist but cannot be listed: their files are checked one by one. */
+	unlistedDirectories: string[];
+}
+
+let windowsPathListing: WindowsPathListing | null = null;
+
+function getWindowsPathListing(path: string): WindowsPathListing {
+	if (windowsPathListing && windowsPathListing.path === path && Date.now() < windowsPathListing.expiresAt) {
+		return windowsPathListing;
+	}
+	const fileNames = new Set<string>();
+	const unlistedDirectories: string[] = [];
+	for (const directory of new Set(path.split(delimiter).filter(Boolean))) {
+		try {
+			for (const fileName of readdirSync(directory)) {
+				fileNames.add(fileName.toLowerCase());
+			}
+		} catch {
+			if (canAccessPath(directory)) {
+				unlistedDirectories.push(directory);
+			}
+		}
+	}
+	windowsPathListing = { path, expiresAt: Date.now() + WINDOWS_PATH_LISTING_TTL_MS, fileNames, unlistedDirectories };
+	return windowsPathListing;
 }
 
 // Intentionally perform PATH inspection in-process instead of spawning `which`, `where`,
@@ -59,14 +96,13 @@ export function isBinaryAvailableOnPath(binary: string): boolean {
 
 	if (process.platform === "win32") {
 		const candidates = getWindowsExecutableCandidates(trimmed);
-		for (const entry of pathEntries) {
-			for (const candidate of candidates) {
-				if (canAccessPath(join(entry, candidate))) {
-					return true;
-				}
-			}
-		}
-		return false;
+		const { fileNames, unlistedDirectories } = getWindowsPathListing(process.env.PATH ?? "");
+		return (
+			candidates.some((candidate) => fileNames.has(candidate.toLowerCase())) ||
+			unlistedDirectories.some((directory) =>
+				candidates.some((candidate) => canAccessPath(join(directory, candidate))),
+			)
+		);
 	}
 
 	for (const entry of pathEntries) {

@@ -1,3 +1,5 @@
+import { parseQuotedReply } from "../core/quoted-reply";
+
 export interface ClineBuiltinSlashCommandDefinition {
 	name: string;
 	description: string;
@@ -16,5 +18,5 @@ function readLeadingSlashCommandName(text: string): string | null {
 }
 
 export function isClineClearSlashCommand(text: string): boolean {
-	return readLeadingSlashCommandName(text) === "clear";
+	return readLeadingSlashCommandName(parseQuotedReply(text).text) === "clear";
 }
